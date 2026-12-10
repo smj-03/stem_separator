@@ -1,4 +1,4 @@
-"""Wspólny interfejs dla wszystkich backendów separacji (Demucs, Spleeter, własny model)."""
+"""Wspólny interfejs dla wszystkich backendów separacji."""
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -16,6 +16,7 @@ class SeparationResult:
     sample_rate: int
 
     def save(self, out_dir: Path) -> dict[str, Path]:
+        # NOTE: subtype ważny
         """Zapisuje każdy stem jako 32-bitowy WAV float (bez przesterowania i kwantyzacji)."""
         out_dir.mkdir(parents=True, exist_ok=True)
         paths = {}

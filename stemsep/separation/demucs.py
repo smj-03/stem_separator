@@ -7,13 +7,7 @@ import numpy as np
 import torch
 
 from stemsep.separation.base import BaseSeparator, SeparationResult
-
-
-def default_device() -> str:
-    """Wybiera domyślne urządzenie: CUDA, jeśli jest dostępna, w przeciwnym razie CPU."""
-    # MPS trzeba włączyć jawnie (device="mps"): htdemucs korzysta z operacji STFT
-    # i liczb zespolonych, które MPS obsługuje słabo, więc na Macu domyślnie jest CPU.
-    return "cuda" if torch.cuda.is_available() else "cpu"
+from stemsep.separation.device import default_device
 
 
 class DemucsSeparator(BaseSeparator):

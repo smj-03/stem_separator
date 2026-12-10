@@ -6,12 +6,9 @@ from typing import Annotated
 
 import typer
 
-from stemsep.separation.demucs import DemucsSeparator
+from stemsep.separation import get_separator
 
-# Teksty pomocy (--help) przekazujemy przez help=, a nie przez docstringi,
-# żeby docstringi mogły być po polsku, a CLI zostało po angielsku.
 app = typer.Typer(no_args_is_help=True)
-
 
 @app.callback(help="Music stem separation toolkit.")
 def main() -> None:
@@ -21,12 +18,18 @@ def main() -> None:
 @app.command(help="Split a song into stems and write them as WAV files.")
 def separate(
     input_path: Annotated[Path, typer.Argument(exists=True, dir_okay=False)],
-    model: Annotated[str, typer.Option(help="Demucs model name.")] = "htdemucs",
+    model: Annotated[
+        str,
+        typer.Option(
+            help="Demucs model (htdemucs, htdemucs_ft, mdx_extra, ...) "
+            "or Open-Unmix model (umxhq, umx, umxl)."
+        ),
+    ] = "htdemucs",
     device: Annotated[str | None, typer.Option(help="cpu, mps or cuda (default: auto).")] = None,
     out: Annotated[Path, typer.Option(help="Output root directory.")] = Path("data/processed"),
 ) -> None:
     """Separuje utwór na stemy i zapisuje je jako pliki WAV."""
-    separator = DemucsSeparator(model, device=device, progress=True)
+    separator = get_separator(model, device=device)
 
     # Mierzymy sam czas separacji (bez ładowania modelu) - przyda się do porównań.
     start = time.perf_counter()
@@ -37,7 +40,7 @@ def separate(
     paths = result.save(out / separator.name / input_path.stem)
     for name, path in paths.items():
         typer.echo(f"{name}: {path}")
-    typer.echo(f"Separated on {separator.device} in {elapsed:.1f}s")
+    typer.echo(f"Separated with {separator.name} on {separator.device} in {elapsed:.1f}s")
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ dependencies = [
     "awscli",
     "demucs>=4.1.0",
     "mkdocs",
+    "openunmix>=1.3.0",
     "pip",
     "pytest",
     "python-dotenv",
