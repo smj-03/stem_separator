@@ -4,6 +4,7 @@ __all__ = ["BaseSeparator", "SeparationResult", "get_separator"]
 
 OPENUNMIX_MODELS = ("umxhq", "umx", "umxl")
 
+
 def get_separator(model: str, device: str | None = None) -> BaseSeparator:
     """Tworzy separator na podstawie nazwy modelu.
 
