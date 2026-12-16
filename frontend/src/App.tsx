@@ -1,0 +1,154 @@
+import { useEffect, useState } from "react";
+
+import { api, type Job, type ModelInfo, type ServerInfo } from "./api";
+import { JobList } from "./components/JobList";
+import { JobView } from "./components/JobView";
+import { UploadForm } from "./components/UploadForm";
+import { WaveIcon } from "./components/icons";
+import { baseName } from "./format";
+import { useJobs, useSelectedJobId } from "./hooks";
+
+export function App() {
+  const { jobs, setJobs, error: jobsError, refresh } = useJobs();
+  const [selectedId, select] = useSelectedJobId();
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [info, setInfo] = useState<ServerInfo | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  // Lista modeli i ustawienia serwera nie zmieniają się w trakcie działania;
+  // ponawiamy tylko, gdy serwer był niedostępny (wtedy jobsError się zmienia)
+  useEffect(() => {
+    if (info) return;
+    Promise.all([api.info(), api.models()])
+      .then(([i, m]) => {
+        setInfo(i);
+        setModels(m);
+      })
+      .catch(() => {});
+  }, [info, jobsError]);
+
+  const selected = jobs?.find((j) => j.id === selectedId) ?? null;
+
+  useEffect(() => {
+    document.title = selected ? `${baseName(selected.filename)} · stemsep` : "stemsep";
+  }, [selected]);
+
+  function onCreated(job: Job) {
+    // Od razu pokazujemy nowe zadanie, nie czekając na kolejne odpytanie API
+    setJobs((prev) => [job, ...(prev ?? []).filter((j) => j.id !== job.id)]);
+    select(job.id);
+    refresh();
+  }
+
+  async function onDelete(job: Job) {
+    if (!window.confirm(`Delete "${job.filename}" and its stems?`)) return;
+    setActionError(null);
+    try {
+      await api.deleteJob(job.id);
+      setJobs((prev) => prev?.filter((j) => j.id !== job.id) ?? null);
+      if (job.id === selectedId) select(null);
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : String(e));
+    }
+    refresh();
+  }
+
+  // Pozycja w kolejce: zadania czekające dłużej + ewentualnie to, które właśnie się liczy
+  const queuePosition = (job: Job) =>
+    job.status !== "queued" || !jobs
+      ? 0
+      : jobs.filter((j) => j.status === "queued" && j.created_at <= job.created_at).length +
+        (jobs.some((j) => j.status === "running") ? 1 : 0);
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <a
+          className="brand"
+          href="#"
+          onClick={(e) => {
+            e.preventDefault();
+            select(null);
+          }}
+        >
+          <span className="brand-logo">
+            <WaveIcon size={18} />
+          </span>
+          stemsep
+        </a>
+        <span className="tagline">Music source separation</span>
+        {info && (
+          <span className="device" title="Compute device used for separation">
+            {info.device.toUpperCase()}
+          </span>
+        )}
+      </header>
+
+      {jobsError && (
+        <div className="banner">
+          Can't reach the API server ({jobsError}). Is <code>stemsep serve</code> running?
+        </div>
+      )}
+      {actionError && (
+        <div className="banner" role="alert">
+          {actionError}
+          <button type="button" className="banner-close" onClick={() => setActionError(null)}>
+            ×
+          </button>
+        </div>
+      )}
+
+      <main className="layout">
+        <aside className="sidebar">
+          <UploadForm models={models} info={info} onCreated={onCreated} />
+          <JobList
+            jobs={jobs}
+            models={models}
+            selectedId={selectedId}
+            onSelect={select}
+            onDelete={onDelete}
+          />
+        </aside>
+
+        <section className="content">
+          {selected ? (
+            <JobView
+              job={selected}
+              model={models.find((m) => m.id === selected.model)}
+              queuePosition={queuePosition(selected)}
+              onDelete={onDelete}
+            />
+          ) : (
+            <EmptyState missing={selectedId !== null && jobs !== null} />
+          )}
+        </section>
+      </main>
+    </div>
+  );
+}
+
+function EmptyState({ missing }: { missing: boolean }) {
+  return (
+    <div className="empty">
+      <div className="empty-art" aria-hidden="true">
+        {["vocals", "drums", "bass", "other"].map((s, i) => (
+          <span key={s} className={`empty-bar s${i}`} />
+        ))}
+      </div>
+      {missing ? (
+        <>
+          <h2>Job not found</h2>
+          <p className="muted">It may have been deleted. Pick another one from the history.</p>
+        </>
+      ) : (
+        <>
+          <h2>Split a song into stems</h2>
+          <p className="muted">
+            Upload a track, pick a model and listen to vocals, drums, bass and the rest
+            separately. Mute, solo and mix them, then download the WAV files.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}

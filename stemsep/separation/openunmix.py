@@ -12,7 +12,7 @@ import openunmix
 from openunmix.utils import preprocess
 import torch
 
-from stemsep.separation.base import BaseSeparator, SeparationResult
+from stemsep.separation.base import BaseSeparator, ProgressCallback, SeparationResult
 from stemsep.separation.device import default_device
 
 # Dostępne pretrenowane warianty:
@@ -48,7 +48,10 @@ class OpenUnmixSeparator(BaseSeparator):
     def sample_rate(self) -> int:
         return int(self.model.sample_rate)
 
-    def separate(self, input_path: Path) -> SeparationResult:
+    def separate(
+        self, input_path: Path, on_progress: ProgressCallback | None = None
+    ) -> SeparationResult:
+        # Open-Unmix przetwarza cały utwór jednym przebiegiem sieci, więc nie raportuje postępu.
         # Dekodowanie przez ffmpeg (jak w Demucsie), od razu w częstotliwości modelu i w stereo
         wav = AudioFile(input_path).read(streams=0, samplerate=self.sample_rate, channels=2)
         return self._separate_tensor(wav, self.sample_rate)

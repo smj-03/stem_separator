@@ -1,8 +1,9 @@
-from stemsep.separation.base import BaseSeparator, SeparationResult
+from stemsep.separation.base import BaseSeparator, ProgressCallback, SeparationResult
 
-__all__ = ["BaseSeparator", "SeparationResult", "get_separator"]
+__all__ = ["BaseSeparator", "ProgressCallback", "SeparationResult", "get_separator"]
 
 OPENUNMIX_MODELS = ("umxhq", "umx", "umxl")
+
 
 def get_separator(model: str, device: str | None = None) -> BaseSeparator:
     """Tworzy separator na podstawie nazwy modelu.

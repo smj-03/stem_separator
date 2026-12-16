@@ -75,6 +75,26 @@ create_environment:
 # PROJECT RULES                                                                 #
 #################################################################################
 
+## Install frontend dependencies (npm)
+.PHONY: frontend_install
+frontend_install:
+	cd frontend && npm install
+
+## Build the frontend into frontend/dist (served by `make serve`)
+.PHONY: frontend_build
+frontend_build:
+	cd frontend && npm run build
+
+## Run the web app (API + built frontend) on http://127.0.0.1:8000
+.PHONY: serve
+serve:
+	uv run stemsep serve
+
+## Run the frontend dev server with hot reload on http://localhost:5173 (needs `make serve`)
+.PHONY: frontend_dev
+frontend_dev:
+	cd frontend && npm run dev
+
 
 
 #################################################################################
