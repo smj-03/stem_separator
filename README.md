@@ -54,6 +54,15 @@ make aws_start && make aws_deploy   # later: start it again (the IP changes)
 To demo from your laptop, run `make aws_serve`: the API runs on http://127.0.0.1:8000 but uses
 the same S3 bucket and SQS queue, and the worker on EC2 does the separations.
 
+For development there's a separate environment with its own bucket and queue, where the API
+and the worker both run on your laptop (no EC2, no password):
+
+```bash
+make aws_dev_setup     # stemsep-dev-* bucket and queue -> .env.aws.dev
+make dev_serve         # API on http://127.0.0.1:8000
+make dev_worker        # in a second terminal: separations on your laptop (MPS)
+```
+
 The password is `STEMSEP_PASSWORD` in `.env.aws`; any username works. If your IP changes, add it
 to the `stemsep` security group (or rerun `make aws_setup`). If there's no GPU quota, use
 `INSTANCE_TYPE=c7i.2xlarge make aws_setup` (CPU only, slower).

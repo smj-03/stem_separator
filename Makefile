@@ -120,6 +120,21 @@ aws_start:
 aws_serve:
 	set -a && . ./.env.aws && set +a && uv run stemsep serve
 
+## Create the dev S3 bucket and SQS queue (no EC2) -> .env.aws.dev
+.PHONY: aws_dev_setup
+aws_dev_setup:
+	STAGE=dev bash scripts/aws_setup.sh
+
+## Run the API on your laptop against the dev bucket and queue
+.PHONY: dev_serve
+dev_serve:
+	set -a && . ./.env.aws.dev && set +a && uv run stemsep serve
+
+## Run the separation worker on your laptop against the dev queue
+.PHONY: dev_worker
+dev_worker:
+	set -a && . ./.env.aws.dev && set +a && uv run stemsep worker
+
 ## Stop the EC2 instance to stop paying for it (S3 data and the queue stay)
 .PHONY: aws_stop
 aws_stop:

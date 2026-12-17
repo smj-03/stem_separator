@@ -6,12 +6,19 @@
 #
 #   make aws_setup                               # domyślnie g4dn.xlarge (NVIDIA T4)
 #   INSTANCE_TYPE=c7i.2xlarge make aws_setup     # bez GPU, gdy nie ma limitu na instancje G
+#   STAGE=dev make aws_setup                     # tylko bucket i kolejka dev -> .env.aws.dev
+#
+# Środowisko dev (STAGE=dev) ma osobny bucket i kolejkę, a API i worker działają na laptopie
+# z Twoimi poświadczeniami AWS, więc IAM i EC2 są pomijane.
 set -euo pipefail
 
 REGION=${AWS_REGION:-$(aws configure get region)}
 export AWS_DEFAULT_REGION=$REGION
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
-BUCKET=${STEMSEP_BUCKET:-stemsep-$ACCOUNT-$REGION}
+STAGE=${STAGE:-}
+PREFIX=stemsep${STAGE:+-$STAGE}
+ENV_FILE=.env.aws${STAGE:+.$STAGE}
+BUCKET=${STEMSEP_BUCKET:-$PREFIX-$ACCOUNT-$REGION}
 INSTANCE_TYPE=${INSTANCE_TYPE:-g4dn.xlarge}
 KEY_FILE=$HOME/.ssh/stemsep.pem
 MY_IP=$(curl -fsS https://checkip.amazonaws.com)
@@ -34,9 +41,16 @@ aws s3api put-bucket-cors --bucket "$BUCKET" --cors-configuration '{"CORSRules":
 
 # --- SQS: kolejka zadań. VisibilityTimeout dłuższy niż najdłuższa separacja: dopiero po nim
 # wiadomość wraca do kolejki, gdy worker padnie w trakcie. ---
-QUEUE_URL=$(aws sqs create-queue --queue-name stemsep-jobs \
+QUEUE_URL=$(aws sqs create-queue --queue-name "$PREFIX-jobs" \
   --attributes VisibilityTimeout=3600,ReceiveMessageWaitTimeSeconds=20 \
   --query QueueUrl --output text)
+if [ -n "$STAGE" ]; then
+  umask 077
+  printf 'AWS_DEFAULT_REGION=%s\nSTEMSEP_BUCKET=%s\nSTEMSEP_QUEUE_URL=%s\n' \
+    "$REGION" "$BUCKET" "$QUEUE_URL" >"$ENV_FILE"
+  echo "Done: $ENV_FILE. Run 'make dev_serve' and 'make dev_worker'."
+  exit 0
+fi
 QUEUE_ARN=$(aws sqs get-queue-attributes --queue-url "$QUEUE_URL" \
   --attribute-names QueueArn --query Attributes.QueueArn --output text)
 

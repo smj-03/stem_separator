@@ -19,6 +19,7 @@ from typing import BinaryIO
 from urllib.parse import quote
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from stemsep.api.jobs import (
@@ -43,12 +44,28 @@ PROGRESS_SAVE_INTERVAL_S = 2.0
 JOB_ID_RE = re.compile(r"[0-9a-f]{32}")
 
 
+def _regional_s3_client():
+    """Klient S3 na adresie regionalnym (bucket.s3.<region>.amazonaws.com).
+
+    Domyślny adres globalny przez pierwsze godziny po utworzeniu bucketu odpowiada
+    przekierowaniem bez nagłówków CORS, przez co mikser w przeglądarce nie pobierze stemów.
+    """
+    region = boto3.session.Session().region_name
+    if not region:
+        return boto3.client("s3")
+    return boto3.client(
+        "s3",
+        endpoint_url=f"https://s3.{region}.amazonaws.com",
+        config=Config(s3={"addressing_style": "virtual"}),
+    )
+
+
 class S3JobStore:
     """Odczyt i zapis zadań w S3; wspólne dla API i wątku roboczego."""
 
     def __init__(self, bucket: str, s3=None):
         self.bucket = bucket
-        self.s3 = s3 or boto3.client("s3")
+        self.s3 = s3 or _regional_s3_client()
 
     @staticmethod
     def key(job_id: str, name: str) -> str:
