@@ -151,8 +151,10 @@ class JobManager:
         self, filename: str, model: str, data: BinaryIO, max_bytes: int | None = None
     ) -> Job:
         """Zapisuje przesłany plik i dodaje zadanie na koniec kolejki."""
-        # Zostawiamy samą nazwę pliku, bez ewentualnej ścieżki od klienta
-        filename = Path(filename).name[:200] or "audio"
+        # Zostawiamy samą nazwę pliku, bez ewentualnej ścieżki od klienta; skracamy nazwę,
+        # ale nie rozszerzenie, bo od niego zależy input.<ext> i dekodowanie
+        name = Path(filename)
+        filename = (name.stem[:200] or "audio") + name.suffix
         job = Job(id=uuid.uuid4().hex, filename=filename, model=model, created_at=_now())
         job_dir = self.job_dir(job.id)
         job_dir.mkdir(parents=True)

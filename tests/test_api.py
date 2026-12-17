@@ -149,6 +149,13 @@ def test_rejects_unknown_model_bad_extension_and_large_file(tmp_path):
         assert list((tmp_path / "jobs").iterdir()) == []
 
 
+def test_long_filename_keeps_extension(tmp_path):
+    with make_client(tmp_path) as client:
+        job = wait_for(client, upload(client, name="a" * 300 + ".wav").json()["id"])
+        assert job["status"] == "done"
+        assert job["filename"] == "a" * 200 + ".wav"
+
+
 def test_failed_separation_reports_error(tmp_path):
     with make_client(tmp_path, FakeFactory(fail=True)) as client:
         job = wait_for(client, upload(client).json()["id"])
