@@ -95,6 +95,36 @@ serve:
 frontend_dev:
 	cd frontend && npm run dev
 
+# Instancja EC2 trybu chmurowego (tag Name=stemsep), np. do zatrzymania, gdy nie jest używana
+AWS_INSTANCE = $$(aws ec2 describe-instances --filters Name=tag:Name,Values=stemsep \
+	--query 'Reservations[].Instances[?State.Name!=`terminated`].InstanceId' --output text)
+
+## Create the AWS resources (S3, SQS, IAM, EC2 GPU instance); run once
+.PHONY: aws_setup
+aws_setup:
+	bash scripts/aws_setup.sh
+
+## Build and deploy the app to the EC2 instance (API + worker as systemd services)
+.PHONY: aws_deploy
+aws_deploy:
+	bash scripts/aws_deploy.sh
+
+## Start the EC2 instance (its public IP changes; run `make aws_deploy` to print it)
+.PHONY: aws_start
+aws_start:
+	aws ec2 start-instances --instance-ids $(AWS_INSTANCE) >/dev/null
+	aws ec2 wait instance-running --instance-ids $(AWS_INSTANCE)
+
+## Run the API locally against the AWS queue and bucket from .env.aws (worker runs on EC2)
+.PHONY: aws_serve
+aws_serve:
+	set -a && . ./.env.aws && set +a && uv run stemsep serve
+
+## Stop the EC2 instance to stop paying for it (S3 data and the queue stay)
+.PHONY: aws_stop
+aws_stop:
+	aws ec2 stop-instances --instance-ids $(AWS_INSTANCE) >/dev/null
+
 
 
 #################################################################################

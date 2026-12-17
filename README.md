@@ -35,6 +35,29 @@ REST API (FastAPI, interactive docs at `/docs`):
 | GET | `/api/jobs/{id}/stems/{stem}` | Stem as 32-bit float WAV (`?download=true` to save) |
 | GET | `/api/jobs/{id}/stems.zip` | All stems in one ZIP |
 
+## Running on AWS
+
+In cloud mode the API puts songs into S3 and job ids into an SQS queue. A separate
+`stemsep worker` process takes jobs from the queue, separates them and uploads the stems (and a
+ZIP) back to S3. The browser downloads stems from S3 through short-lived signed URLs. The API and
+the worker run as systemd services on one EC2 GPU instance, which only your IP can reach, and the
+app asks for a password.
+
+```bash
+aws login              # session for your AWS account (region from ~/.aws/config)
+make aws_setup         # S3 bucket, SQS queue, IAM role, SSH key, g4dn.xlarge instance -> .env.aws
+make aws_deploy        # build the frontend, copy the code, start the services, print the URL
+make aws_stop          # stop the instance when you're done (it costs about $0.5 per hour)
+make aws_start && make aws_deploy   # later: start it again (the IP changes)
+```
+
+To demo from your laptop, run `make aws_serve`: the API runs on http://127.0.0.1:8000 but uses
+the same S3 bucket and SQS queue, and the worker on EC2 does the separations.
+
+The password is `STEMSEP_PASSWORD` in `.env.aws`; any username works. If your IP changes, add it
+to the `stemsep` security group (or rerun `make aws_setup`). If there's no GPU quota, use
+`INSTANCE_TYPE=c7i.2xlarge make aws_setup` (CPU only, slower).
+
 ## Project Organization
 
 ```

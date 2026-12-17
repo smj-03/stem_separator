@@ -76,7 +76,7 @@ class UploadTooLarge(ValueError):
     pass
 
 
-def _now() -> datetime:
+def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
@@ -125,7 +125,7 @@ class JobManager:
                         "status": JobStatus.FAILED,
                         "stage": None,
                         "error": "Interrupted: the server stopped during separation.",
-                        "finished_at": _now(),
+                        "finished_at": utc_now(),
                     }
                 )
                 self._save(job)
@@ -151,11 +151,7 @@ class JobManager:
         self, filename: str, model: str, data: BinaryIO, max_bytes: int | None = None
     ) -> Job:
         """Zapisuje przesłany plik i dodaje zadanie na koniec kolejki."""
-        # Zostawiamy samą nazwę pliku, bez ewentualnej ścieżki od klienta; skracamy nazwę,
-        # ale nie rozszerzenie, bo od niego zależy input.<ext> i dekodowanie
-        name = Path(filename)
-        filename = (name.stem[:200] or "audio") + name.suffix
-        job = Job(id=uuid.uuid4().hex, filename=filename, model=model, created_at=_now())
+        job = new_job(filename, model)
         job_dir = self.job_dir(job.id)
         job_dir.mkdir(parents=True)
         try:
@@ -197,11 +193,7 @@ class JobManager:
             # Najpierw plik tymczasowy o unikalnej nazwie: dwa równoległe żądania nie
             # nadpiszą sobie pliku, a klient nigdy nie dostanie niedokończonego archiwum.
             tmp = path.with_name(f"stems-{uuid.uuid4().hex}.tmp")
-            song = Path(job.filename).stem
-            # ZIP_STORED: WAV-y float praktycznie się nie kompresują, a tak jest dużo szybciej
-            with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_STORED) as zf:
-                for stem in job.stems:
-                    zf.write(self.stem_path(job, stem), arcname=f"{song}/{stem}.wav")
+            write_stems_zip(tmp, job, {stem: self.stem_path(job, stem) for stem in job.stems})
             tmp.replace(path)
         return path
 
@@ -224,7 +216,7 @@ class JobManager:
             if job is None or job.status != JobStatus.QUEUED:
                 return  # usunięte, zanim przyszła jego kolej
             self._update(
-                job_id, status=JobStatus.RUNNING, stage="Loading model", started_at=_now()
+                job_id, status=JobStatus.RUNNING, stage="Loading model", started_at=utc_now()
             )
         try:
             self._process(job_id)
@@ -236,7 +228,7 @@ class JobManager:
                     status=JobStatus.FAILED,
                     stage=None,
                     error=str(exc) or type(exc).__name__,
-                    finished_at=_now(),
+                    finished_at=utc_now(),
                 )
 
     def _process(self, job_id: str) -> None:
@@ -263,7 +255,7 @@ class JobManager:
                 status=JobStatus.DONE,
                 stage=None,
                 progress=1.0,
-                finished_at=_now(),
+                finished_at=utc_now(),
                 sample_rate=result.sample_rate,
                 duration_s=samples / result.sample_rate,
                 separation_s=elapsed,
@@ -303,6 +295,24 @@ class JobManager:
         tmp = path.with_suffix(".tmp")
         tmp.write_text(job.model_dump_json(indent=2))
         tmp.replace(path)
+
+
+def new_job(filename: str, model: str) -> Job:
+    """Tworzy zadanie w kolejce dla przesłanego pliku (wspólne dla trybu lokalnego i chmurowego)."""
+    # Zostawiamy samą nazwę pliku, bez ewentualnej ścieżki od klienta; skracamy nazwę,
+    # ale nie rozszerzenie, bo od niego zależy input.<ext> i dekodowanie
+    name = Path(filename)
+    filename = (name.stem[:200] or "audio") + name.suffix
+    return Job(id=uuid.uuid4().hex, filename=filename, model=model, created_at=utc_now())
+
+
+def write_stems_zip(dst: Path, job: Job, stems: dict[str, Path]) -> None:
+    """Pakuje stemy do archiwum ZIP z katalogiem nazwanym jak utwór."""
+    song = Path(job.filename).stem
+    # ZIP_STORED: WAV-y float praktycznie się nie kompresują, a tak jest dużo szybciej
+    with zipfile.ZipFile(dst, "w", compression=zipfile.ZIP_STORED) as zf:
+        for stem, path in stems.items():
+            zf.write(path, arcname=f"{song}/{stem}.wav")
 
 
 def _copy_limited(src: BinaryIO, dst: Path, max_bytes: int | None) -> None:

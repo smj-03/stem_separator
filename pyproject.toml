@@ -16,7 +16,7 @@ classifiers = [
     "License :: OSI Approved :: MIT License"
 ]
 dependencies = [
-    "awscli",
+    "boto3[crt]>=1.45.2",
     "demucs>=4.1.0",
     "fastapi>=0.162.5",
     "mkdocs",
@@ -62,6 +62,7 @@ force-sort-within-sections = true
 [dependency-groups]
 dev = [
     "httpx>=0.29.0",
+    "moto[s3,sqs]>=5.2.7",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
 ]

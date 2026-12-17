@@ -10,6 +10,14 @@ from stemsep.separation import get_separator
 
 app = typer.Typer(no_args_is_help=True)
 
+# Opcje trybu chmurowego; zmienne środowiskowe ustawia usługa systemd na instancji EC2
+BucketOption = Annotated[
+    str | None, typer.Option(envvar="STEMSEP_BUCKET", help="S3 bucket for songs and stems.")
+]
+QueueUrlOption = Annotated[
+    str | None, typer.Option(envvar="STEMSEP_QUEUE_URL", help="SQS queue URL for jobs.")
+]
+
 
 @app.callback(help="Music stem separation toolkit.")
 def main() -> None:
@@ -53,16 +61,56 @@ def serve(
         Path, typer.Option(help="Directory for uploaded songs and separated stems.")
     ] = Path("data/web"),
     max_upload_mb: Annotated[int, typer.Option(min=1, help="Upload size limit in MB.")] = 500,
+    bucket: BucketOption = None,
+    queue_url: QueueUrlOption = None,
+    password: Annotated[
+        str | None,
+        typer.Option(
+            envvar="STEMSEP_PASSWORD",
+            help="Require this password (HTTP Basic Auth). Set it when the server is public.",
+        ),
+    ] = None,
 ) -> None:
-    """Uruchamia serwer HTTP z API; separacje wykonują się po kolei w wątku w tle."""
+    """Uruchamia serwer HTTP z API.
+
+    Bez --bucket separacje wykonują się po kolei w wątku w tle; z --bucket i --queue-url
+    zadania trafiają do S3 i SQS, a liczy je `stemsep worker`.
+    """
+    if bool(bucket) != bool(queue_url):
+        raise typer.BadParameter("--bucket and --queue-url must be given together")
     # Import leniwy: FastAPI i uvicorn są potrzebne tylko tej komendzie
     import uvicorn
 
     from stemsep.api import create_app
 
-    web_app = create_app(data_dir=data_dir, device=device, max_upload_mb=max_upload_mb)
+    web_app = create_app(
+        data_dir=data_dir,
+        device=device,
+        max_upload_mb=max_upload_mb,
+        bucket=bucket,
+        queue_url=queue_url,
+        password=password,
+    )
     # Jeden proces: kolejka zadań i załadowany model żyją w pamięci serwera
     uvicorn.run(web_app, host=host, port=port)
+
+
+@app.command(help="Process separation jobs from the SQS queue and upload stems to S3.")
+def worker(
+    bucket: BucketOption = None,
+    queue_url: QueueUrlOption = None,
+    device: Annotated[str | None, typer.Option(help="cpu, mps or cuda (default: auto).")] = None,
+) -> None:
+    """Wątek roboczy trybu chmurowego; działa do zatrzymania procesu."""
+    if not bucket or not queue_url:
+        raise typer.BadParameter("--bucket and --queue-url (or STEMSEP_* env vars) are required")
+    import logging
+
+    from stemsep.api.cloud import Worker
+
+    logging.basicConfig(level=logging.INFO)
+    typer.echo(f"Waiting for jobs on {queue_url}")
+    Worker(bucket, queue_url, get_separator, device).run()
 
 
 if __name__ == "__main__":
