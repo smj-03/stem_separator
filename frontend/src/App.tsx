@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { api, type Job, type ModelInfo, type ServerInfo } from "./api";
+import { api, LOGOUT_URL, type Job, type ModelInfo, type ServerInfo } from "./api";
 import { JobList } from "./components/JobList";
 import { JobView } from "./components/JobView";
 import { UploadForm } from "./components/UploadForm";
@@ -13,16 +13,18 @@ export function App() {
   const [selectedId, select] = useSelectedJobId();
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [info, setInfo] = useState<ServerInfo | null>(null);
+  const [email, setEmail] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Lista modeli i ustawienia serwera nie zmieniają się w trakcie działania;
   // ponawiamy tylko, gdy serwer był niedostępny (wtedy jobsError się zmienia)
   useEffect(() => {
     if (info) return;
-    Promise.all([api.info(), api.models()])
-      .then(([i, m]) => {
+    Promise.all([api.info(), api.models(), api.me()])
+      .then(([i, m, me]) => {
         setInfo(i);
         setModels(m);
+        setEmail(me.email);
       })
       .catch(() => {});
   }, [info, jobsError]);
@@ -77,9 +79,12 @@ export function App() {
           stemsep
         </a>
         <span className="tagline">Music source separation</span>
-        {info && (
-          <span className="device" title="Compute device used for separation">
-            {info.device.toUpperCase()}
+        {email && (
+          <span className="account">
+            <span className="muted">{email}</span>
+            <a className="btn btn-ghost" href={LOGOUT_URL}>
+              Log out
+            </a>
           </span>
         )}
       </header>

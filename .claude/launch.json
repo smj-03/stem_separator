@@ -3,8 +3,8 @@
   "configurations": [
     {
       "name": "stemsep",
-      "runtimeExecutable": "uv",
-      "runtimeArgs": ["run", "stemsep", "serve"],
+      "runtimeExecutable": "make",
+      "runtimeArgs": ["dev_serve"],
       "port": 8000
     },
     {

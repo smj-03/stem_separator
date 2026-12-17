@@ -10,13 +10,23 @@ from stemsep.separation import get_separator
 
 app = typer.Typer(no_args_is_help=True)
 
-# Opcje trybu chmurowego; zmienne środowiskowe ustawia usługa systemd na instancji EC2
-BucketOption = Annotated[
-    str | None, typer.Option(envvar="STEMSEP_BUCKET", help="S3 bucket for songs and stems.")
-]
-QueueUrlOption = Annotated[
-    str | None, typer.Option(envvar="STEMSEP_QUEUE_URL", help="SQS queue URL for jobs.")
-]
+
+# Ustawienia AWS; skrypt scripts/aws_setup.sh zapisuje je w .env.aws (.env.aws.dev),
+# a usługa systemd na instancji EC2 w /etc/stemsep.env
+def _env_option(envvar: str, help: str):
+    return Annotated[str | None, typer.Option(envvar=envvar, help=help, show_default=False)]
+
+
+BucketOption = _env_option("STEMSEP_BUCKET", "S3 bucket for songs and stems.")
+QueueUrlOption = _env_option("STEMSEP_QUEUE_URL", "SQS queue URL for jobs.")
+TableOption = _env_option("STEMSEP_TABLE", "DynamoDB table with job status.")
+
+
+def _require(**values: str | None) -> None:
+    missing = [name for name, value in values.items() if not value]
+    if missing:
+        options = ", ".join("--" + name.replace("_", "-") for name in missing)
+        raise typer.BadParameter(f"Missing {options} (or the STEMSEP_* env vars from .env.aws)")
 
 
 @app.callback(help="Music stem separation toolkit.")
@@ -52,46 +62,57 @@ def separate(
     typer.echo(f"Separated with {separator.name} on {separator.device} in {elapsed:.1f}s")
 
 
-@app.command(help="Run the web app: REST API and the built frontend (frontend/dist).")
+@app.command(help="Run the web app: REST API with Cognito login and the built frontend.")
 def serve(
     host: Annotated[str, typer.Option(help="Interface to listen on.")] = "127.0.0.1",
     port: Annotated[int, typer.Option(help="Port to listen on.")] = 8000,
-    device: Annotated[str | None, typer.Option(help="cpu, mps or cuda (default: auto).")] = None,
-    data_dir: Annotated[
-        Path, typer.Option(help="Directory for uploaded songs and separated stems.")
-    ] = Path("data/web"),
+    public_url: Annotated[
+        str,
+        typer.Option(
+            envvar="STEMSEP_PUBLIC_URL",
+            help="Address users open; must match the Cognito callback URL.",
+        ),
+    ] = "http://localhost:8000",
     max_upload_mb: Annotated[int, typer.Option(min=1, help="Upload size limit in MB.")] = 500,
     bucket: BucketOption = None,
     queue_url: QueueUrlOption = None,
-    password: Annotated[
-        str | None,
-        typer.Option(
-            envvar="STEMSEP_PASSWORD",
-            help="Require this password (HTTP Basic Auth). Set it when the server is public.",
-        ),
-    ] = None,
+    table: TableOption = None,
+    cognito_domain: _env_option("STEMSEP_COGNITO_DOMAIN", "Cognito hosted UI URL.") = None,
+    cognito_pool_id: _env_option("STEMSEP_COGNITO_POOL_ID", "Cognito user pool ID.") = None,
+    cognito_client_id: _env_option("STEMSEP_COGNITO_CLIENT_ID", "Cognito app client ID.") = None,
+    cognito_client_secret: _env_option(
+        "STEMSEP_COGNITO_CLIENT_SECRET", "Cognito app client secret."
+    ) = None,
 ) -> None:
-    """Uruchamia serwer HTTP z API.
-
-    Bez --bucket separacje wykonują się po kolei w wątku w tle; z --bucket i --queue-url
-    zadania trafiają do S3 i SQS, a liczy je `stemsep worker`.
-    """
-    if bool(bucket) != bool(queue_url):
-        raise typer.BadParameter("--bucket and --queue-url must be given together")
-    # Import leniwy: FastAPI i uvicorn są potrzebne tylko tej komendzie
+    """Uruchamia serwer HTTP z API; separacje wykonuje `stemsep worker`."""
+    _require(
+        bucket=bucket,
+        queue_url=queue_url,
+        table=table,
+        cognito_domain=cognito_domain,
+        cognito_pool_id=cognito_pool_id,
+        cognito_client_id=cognito_client_id,
+        cognito_client_secret=cognito_client_secret,
+    )
+    # Import leniwy: FastAPI, boto3 i uvicorn są potrzebne tylko tej komendzie
     import uvicorn
 
     from stemsep.api import create_app
+    from stemsep.api.auth import CognitoAuth
+    from stemsep.api.cloud import CloudJobManager, JobStore
 
-    web_app = create_app(
-        data_dir=data_dir,
-        device=device,
-        max_upload_mb=max_upload_mb,
-        bucket=bucket,
-        queue_url=queue_url,
-        password=password,
+    auth = CognitoAuth(
+        domain=cognito_domain,
+        # Id puli ma postać <region>_<znaki>, np. eu-central-1_AbC123
+        region=cognito_pool_id.split("_")[0],
+        user_pool_id=cognito_pool_id,
+        client_id=cognito_client_id,
+        client_secret=cognito_client_secret,
+        public_url=public_url,
     )
-    # Jeden proces: kolejka zadań i załadowany model żyją w pamięci serwera
+    jobs = CloudJobManager(JobStore(table, bucket), queue_url)
+    web_app = create_app(jobs, auth, max_upload_mb=max_upload_mb)
+    typer.echo(f"Open {public_url}")
     uvicorn.run(web_app, host=host, port=port)
 
 
@@ -99,18 +120,18 @@ def serve(
 def worker(
     bucket: BucketOption = None,
     queue_url: QueueUrlOption = None,
+    table: TableOption = None,
     device: Annotated[str | None, typer.Option(help="cpu, mps or cuda (default: auto).")] = None,
 ) -> None:
-    """Wątek roboczy trybu chmurowego; działa do zatrzymania procesu."""
-    if not bucket or not queue_url:
-        raise typer.BadParameter("--bucket and --queue-url (or STEMSEP_* env vars) are required")
+    """Wykonuje zadania z kolejki po kolei; działa do zatrzymania procesu."""
+    _require(bucket=bucket, queue_url=queue_url, table=table)
     import logging
 
-    from stemsep.api.cloud import Worker
+    from stemsep.api.cloud import JobStore, Worker
 
     logging.basicConfig(level=logging.INFO)
     typer.echo(f"Waiting for jobs on {queue_url}")
-    Worker(bucket, queue_url, get_separator, device).run()
+    Worker(JobStore(table, bucket), queue_url, get_separator, device).run()
 
 
 if __name__ == "__main__":

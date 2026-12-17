@@ -29,7 +29,6 @@ export interface ModelInfo {
 }
 
 export interface ServerInfo {
-  device: string;
   max_upload_mb: number;
   default_model: string;
   audio_extensions: string[];
@@ -47,8 +46,18 @@ function errorMessage(body: unknown, status: number): string {
   return `Request failed (HTTP ${status})`;
 }
 
+// Sesja wygasła albo użytkownik nie jest zalogowany: serwer prowadzi do logowania w Cognito
+export const LOGIN_URL = "/api/auth/login";
+export const LOGOUT_URL = "/api/auth/logout";
+
+function redirectToLogin(): never {
+  window.location.href = LOGIN_URL;
+  throw new Error("Redirecting to login…");
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
+  if (res.status === 401) redirectToLogin();
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     throw new Error(errorMessage(body, res.status));
@@ -57,6 +66,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  me: () => request<{ email: string }>("/api/me"),
   info: () => request<ServerInfo>("/api/info"),
   models: () => request<ModelInfo[]>("/api/models"),
   jobs: () => request<Job[]>("/api/jobs"),
@@ -72,6 +82,7 @@ export const api = {
         if (e.lengthComputable) onProgress(e.loaded / e.total);
       };
       xhr.onload = () => {
+        if (xhr.status === 401) redirectToLogin();
         if (xhr.status === 201) resolve(xhr.response as Job);
         else reject(new Error(errorMessage(xhr.response, xhr.status)));
       };

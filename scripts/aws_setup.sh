@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Tworzy zasoby AWS trybu chmurowego: bucket S3, kolejkę SQS, rolę IAM dla EC2, klucz SSH,
-# grupę bezpieczeństwa i instancję GPU. Kroki pomijają to, co już istnieje, więc po błędzie
-# (np. braku limitu na instancje GPU) można uruchomić skrypt ponownie.
-# Wynik zapisuje w .env.aws, z którego korzysta scripts/aws_deploy.sh.
+# Tworzy zasoby AWS: bucket S3, kolejkę SQS, tabelę DynamoDB, pulę użytkowników Cognito,
+# a dla produkcji także rolę IAM dla EC2, klucz SSH, grupę bezpieczeństwa i instancję
+# z workerem. Kroki pomijają to, co już istnieje, więc po błędzie (np. braku limitu na
+# instancje GPU) można uruchomić skrypt ponownie. Ustawienia zapisuje w .env.aws
+# (.env.aws.dev), z których korzystają `make aws_serve`, `make dev_serve` i aws_deploy.sh.
 #
 #   make aws_setup                               # domyślnie g4dn.xlarge (NVIDIA T4)
 #   INSTANCE_TYPE=c7i.2xlarge make aws_setup     # bez GPU, gdy nie ma limitu na instancje G
-#   STAGE=dev make aws_setup                     # tylko bucket i kolejka dev -> .env.aws.dev
+#   STAGE=dev make aws_setup                     # zasoby dev bez EC2 -> .env.aws.dev
 #
-# Środowisko dev (STAGE=dev) ma osobny bucket i kolejkę, a API i worker działają na laptopie
-# z Twoimi poświadczeniami AWS, więc IAM i EC2 są pomijane.
+# API zawsze działa na laptopie pod http://localhost:8000 (Cognito przyjmuje adresy http
+# tylko dla localhost). W dev na laptopie działa też worker, więc IAM i EC2 są pomijane.
 set -euo pipefail
 
 REGION=${AWS_REGION:-$(aws configure get region)}
@@ -44,17 +45,66 @@ aws s3api put-bucket-cors --bucket "$BUCKET" --cors-configuration '{"CORSRules":
 QUEUE_URL=$(aws sqs create-queue --queue-name "$PREFIX-jobs" \
   --attributes VisibilityTimeout=3600,ReceiveMessageWaitTimeSeconds=20 \
   --query QueueUrl --output text)
+
+# --- DynamoDB: stan zadań z kluczem (user_id, job_id); płatność za żądania, bez stałego kosztu ---
+TABLE=$PREFIX-jobs
+if ! aws dynamodb describe-table --table-name "$TABLE" >/dev/null 2>&1; then
+  aws dynamodb create-table --table-name "$TABLE" --billing-mode PAY_PER_REQUEST \
+    --attribute-definitions AttributeName=user_id,AttributeType=S AttributeName=job_id,AttributeType=S \
+    --key-schema AttributeName=user_id,KeyType=HASH AttributeName=job_id,KeyType=RANGE >/dev/null
+  aws dynamodb wait table-exists --table-name "$TABLE"
+fi
+TABLE_ARN=$(aws dynamodb describe-table --table-name "$TABLE" --query Table.TableArn --output text)
+
+# --- Cognito: użytkownicy logujący się e-mailem, strona logowania (hosted UI) i klient aplikacji ---
+PUBLIC_URL=http://localhost:8000
+POOL_ID=$(aws cognito-idp list-user-pools --max-results 60 \
+  --query "UserPools[?Name=='$PREFIX'].Id | [0]" --output text)
+if [ "$POOL_ID" = None ]; then
+  POOL_ID=$(aws cognito-idp create-user-pool --pool-name "$PREFIX" \
+    --username-attributes email --auto-verified-attributes email \
+    --account-recovery-setting 'RecoveryMechanisms=[{Priority=1,Name=verified_email}]' \
+    --query UserPool.Id --output text)
+fi
+DOMAIN_PREFIX=$PREFIX-$ACCOUNT
+if [ "$(aws cognito-idp describe-user-pool --user-pool-id "$POOL_ID" \
+  --query UserPool.Domain --output text)" = None ]; then
+  aws cognito-idp create-user-pool-domain --user-pool-id "$POOL_ID" --domain "$DOMAIN_PREFIX" >/dev/null
+fi
+CLIENT_ID=$(aws cognito-idp list-user-pool-clients --user-pool-id "$POOL_ID" \
+  --query "UserPoolClients[?ClientName=='stemsep-web'].ClientId | [0]" --output text)
+if [ "$CLIENT_ID" = None ]; then
+  CLIENT_ID=$(aws cognito-idp create-user-pool-client --user-pool-id "$POOL_ID" \
+    --client-name stemsep-web --generate-secret \
+    --allowed-o-auth-flows code --allowed-o-auth-flows-user-pool-client \
+    --allowed-o-auth-scopes openid email --supported-identity-providers COGNITO \
+    --callback-urls "$PUBLIC_URL/api/auth/callback" --logout-urls "$PUBLIC_URL/" \
+    --query UserPoolClient.ClientId --output text)
+fi
+CLIENT_SECRET=$(aws cognito-idp describe-user-pool-client --user-pool-id "$POOL_ID" \
+  --client-id "$CLIENT_ID" --query UserPoolClient.ClientSecret --output text)
+
+# --- Ustawienia dla serwera i workera (zawierają sekret klienta Cognito, więc tylko dla Ciebie) ---
+umask 077
+cat >"$ENV_FILE" <<EOF
+AWS_DEFAULT_REGION=$REGION
+STEMSEP_BUCKET=$BUCKET
+STEMSEP_QUEUE_URL=$QUEUE_URL
+STEMSEP_TABLE=$TABLE
+STEMSEP_PUBLIC_URL=$PUBLIC_URL
+STEMSEP_COGNITO_DOMAIN=https://$DOMAIN_PREFIX.auth.$REGION.amazoncognito.com
+STEMSEP_COGNITO_POOL_ID=$POOL_ID
+STEMSEP_COGNITO_CLIENT_ID=$CLIENT_ID
+STEMSEP_COGNITO_CLIENT_SECRET=$CLIENT_SECRET
+EOF
 if [ -n "$STAGE" ]; then
-  umask 077
-  printf 'AWS_DEFAULT_REGION=%s\nSTEMSEP_BUCKET=%s\nSTEMSEP_QUEUE_URL=%s\n' \
-    "$REGION" "$BUCKET" "$QUEUE_URL" >"$ENV_FILE"
-  echo "Done: $ENV_FILE. Run 'make dev_serve' and 'make dev_worker'."
+  echo "Done: $ENV_FILE. Run 'make dev_serve' and 'make dev_worker', then open $PUBLIC_URL."
   exit 0
 fi
 QUEUE_ARN=$(aws sqs get-queue-attributes --queue-url "$QUEUE_URL" \
   --attribute-names QueueArn --query Attributes.QueueArn --output text)
 
-# --- IAM: instancja dostaje dostęp tylko do tego bucketu i tej kolejki ---
+# --- IAM: worker na instancji dostaje tylko to, czego potrzebuje, i tylko do tych zasobów ---
 if ! aws iam get-role --role-name stemsep-ec2 >/dev/null 2>&1; then
   aws iam create-role --role-name stemsep-ec2 --assume-role-policy-document '{
     "Version": "2012-10-17", "Statement": [{"Effect": "Allow",
@@ -65,8 +115,10 @@ aws iam put-role-policy --role-name stemsep-ec2 --policy-name stemsep-access --p
     {\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:PutObject\", \"s3:DeleteObject\"],
      \"Resource\": \"arn:aws:s3:::$BUCKET/*\"},
     {\"Effect\": \"Allow\", \"Action\": \"s3:ListBucket\", \"Resource\": \"arn:aws:s3:::$BUCKET\"},
-    {\"Effect\": \"Allow\", \"Action\": [\"sqs:SendMessage\", \"sqs:ReceiveMessage\",
-     \"sqs:DeleteMessage\", \"sqs:GetQueueAttributes\"], \"Resource\": \"$QUEUE_ARN\"}]}"
+    {\"Effect\": \"Allow\", \"Action\": [\"sqs:ReceiveMessage\", \"sqs:DeleteMessage\",
+     \"sqs:GetQueueAttributes\"], \"Resource\": \"$QUEUE_ARN\"},
+    {\"Effect\": \"Allow\", \"Action\": [\"dynamodb:GetItem\", \"dynamodb:PutItem\"],
+     \"Resource\": \"$TABLE_ARN\"}]}"
 if ! aws iam get-instance-profile --instance-profile-name stemsep-ec2 >/dev/null 2>&1; then
   aws iam create-instance-profile --instance-profile-name stemsep-ec2 >/dev/null
   aws iam add-role-to-instance-profile --instance-profile-name stemsep-ec2 --role-name stemsep-ec2
@@ -81,7 +133,8 @@ if [ ! -f "$KEY_FILE" ]; then
   chmod 600 "$KEY_FILE"
 fi
 
-# --- Grupa bezpieczeństwa: SSH i aplikacja tylko z Twojego obecnego adresu IP ---
+# --- Grupa bezpieczeństwa: tylko SSH (do wdrażania) z Twojego obecnego adresu IP. Port 8000
+# był otwarty, gdy API działało na instancji; teraz API jest na laptopie, więc go zamykamy. ---
 VPC=$(aws ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text)
 SG=$(aws ec2 describe-security-groups --filters Name=group-name,Values=stemsep "Name=vpc-id,Values=$VPC" \
   --query 'SecurityGroups[0].GroupId' --output text)
@@ -89,10 +142,10 @@ if [ "$SG" = None ]; then
   SG=$(aws ec2 create-security-group --group-name stemsep --description "stemsep web app" \
     --vpc-id "$VPC" --query GroupId --output text)
 fi
-for port in 22 8000; do
-  aws ec2 authorize-security-group-ingress --group-id "$SG" --protocol tcp --port $port \
-    --cidr "$MY_IP/32" >/dev/null 2>&1 || true # reguła już istnieje
-done
+aws ec2 authorize-security-group-ingress --group-id "$SG" --protocol tcp --port 22 \
+  --cidr "$MY_IP/32" >/dev/null 2>&1 || true # reguła już istnieje
+aws ec2 revoke-security-group-ingress --group-id "$SG" --protocol tcp --port 8000 \
+  --cidr "$MY_IP/32" >/dev/null 2>&1 || true
 
 # --- Instancja: Deep Learning AMI (Ubuntu 22.04) ma już sterowniki NVIDIA ---
 INSTANCE_ID=$(aws ec2 describe-instances \
@@ -114,17 +167,6 @@ if [ "$INSTANCE_ID" = None ]; then
   fi
 fi
 aws ec2 wait instance-running --instance-ids "$INSTANCE_ID"
-
-# --- Konfiguracja dla aws_deploy.sh; hasło generujemy raz i zachowujemy ---
-PASSWORD=$( (grep -s '^STEMSEP_PASSWORD=' .env.aws || true) | cut -d= -f2-)
-PASSWORD=${PASSWORD:-$(openssl rand -hex 16)}
-umask 077
-cat >.env.aws <<EOF
-AWS_DEFAULT_REGION=$REGION
-STEMSEP_BUCKET=$BUCKET
-STEMSEP_QUEUE_URL=$QUEUE_URL
-STEMSEP_PASSWORD=$PASSWORD
-EOF
 
 echo "Done. Instance $INSTANCE_ID is running (billed per hour; stop it with 'make aws_stop')."
 echo "Next: make aws_deploy"

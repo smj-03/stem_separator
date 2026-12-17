@@ -80,17 +80,12 @@ create_environment:
 frontend_install:
 	cd frontend && npm install
 
-## Build the frontend into frontend/dist (served by `make serve`)
+## Build the frontend into frontend/dist (served by `make dev_serve` / `make aws_serve`)
 .PHONY: frontend_build
 frontend_build:
 	cd frontend && npm run build
 
-## Run the web app (API + built frontend) on http://127.0.0.1:8000
-.PHONY: serve
-serve:
-	uv run stemsep serve
-
-## Run the frontend dev server with hot reload on http://localhost:5173 (needs `make serve`)
+## Run the frontend dev server with hot reload on http://localhost:5173 (needs `make dev_serve`)
 .PHONY: frontend_dev
 frontend_dev:
 	cd frontend && npm run dev
@@ -99,12 +94,12 @@ frontend_dev:
 AWS_INSTANCE = $$(aws ec2 describe-instances --filters Name=tag:Name,Values=stemsep \
 	--query 'Reservations[].Instances[?State.Name!=`terminated`].InstanceId' --output text)
 
-## Create the AWS resources (S3, SQS, IAM, EC2 GPU instance); run once
+## Create the production AWS resources (S3, SQS, DynamoDB, Cognito, IAM, EC2) -> .env.aws
 .PHONY: aws_setup
 aws_setup:
 	bash scripts/aws_setup.sh
 
-## Build and deploy the app to the EC2 instance (API + worker as systemd services)
+## Deploy the separation worker to the EC2 instance (systemd service)
 .PHONY: aws_deploy
 aws_deploy:
 	bash scripts/aws_deploy.sh
@@ -115,17 +110,17 @@ aws_start:
 	aws ec2 start-instances --instance-ids $(AWS_INSTANCE) >/dev/null
 	aws ec2 wait instance-running --instance-ids $(AWS_INSTANCE)
 
-## Run the API locally against the AWS queue and bucket from .env.aws (worker runs on EC2)
+## Run the API with login on http://localhost:8000 against production (worker runs on EC2)
 .PHONY: aws_serve
 aws_serve:
 	set -a && . ./.env.aws && set +a && uv run stemsep serve
 
-## Create the dev S3 bucket and SQS queue (no EC2) -> .env.aws.dev
+## Create the dev AWS resources (S3, SQS, DynamoDB, Cognito; no EC2) -> .env.aws.dev
 .PHONY: aws_dev_setup
 aws_dev_setup:
 	STAGE=dev bash scripts/aws_setup.sh
 
-## Run the API on your laptop against the dev bucket and queue
+## Run the API with login on http://localhost:8000 against the dev resources
 .PHONY: dev_serve
 dev_serve:
 	set -a && . ./.env.aws.dev && set +a && uv run stemsep serve

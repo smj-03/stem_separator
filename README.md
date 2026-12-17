@@ -8,64 +8,67 @@ A short description of the project.
 
 ## Web app
 
-Upload a song in the browser, pick a model (Demucs or Open-Unmix), and listen to the stems in a
+Log in, upload a song, pick a model (Demucs or Open-Unmix), and listen to the stems in a
 synchronized mixer with mute, solo and volume per stem. You can download each stem as a WAV or all
-of them as a ZIP. Jobs run one at a time in the background and are kept in `data/web/` between restarts.
+of them as a ZIP. Each user sees only their own songs and stems.
+
+Architecture (all on AWS):
+
+- **Amazon Cognito** stores users and shows the login page. The API swaps the login code for
+  tokens and keeps them in HttpOnly cookies.
+- **DynamoDB** keeps job status, keyed by user and job, so a user can only read their own jobs.
+- **SQS** queues jobs; a separate `stemsep worker` process takes them one at a time.
+- **S3** holds songs and stems under `users/<user-id>/`. The bucket is private, and the browser
+  downloads stems through short-lived signed URLs that the API gives only to the owner.
+
+The API always runs on your laptop at http://localhost:8000 (Cognito allows plain-HTTP logins
+only for localhost). There are two environments with separate resources and users:
 
 ```bash
 make requirements frontend_install   # Python and npm dependencies
 make frontend_build                  # build the React app into frontend/dist
-make serve                           # API + frontend on http://127.0.0.1:8000
+aws login                            # AWS session (region from ~/.aws/config)
 ```
 
-For frontend development, run `make serve` and `make frontend_dev` side by side, then open
-http://localhost:5173. Vite reloads on changes and proxies `/api` to port 8000.
-`stemsep serve --help` lists the server options (device, data directory, upload limit).
+**Dev**: everything runs on your laptop, no EC2.
 
-REST API (FastAPI, interactive docs at `/docs`):
+```bash
+make aws_dev_setup     # dev bucket, queue, table and user pool -> .env.aws.dev (once)
+make dev_serve         # API and frontend on http://localhost:8000
+make dev_worker        # in a second terminal: separations on your laptop
+```
+
+**Production**: the worker runs on an EC2 instance, the API on your laptop.
+
+```bash
+make aws_setup         # bucket, queue, table, user pool, IAM, EC2 instance -> .env.aws (once)
+make aws_deploy        # copy the code to the instance and (re)start the worker
+make aws_serve         # API and frontend on http://localhost:8000
+make aws_stop          # stop the instance when you're done; `make aws_start` to resume
+```
+
+New users sign up on the login page and confirm their email with a code. Use `localhost`, not
+`127.0.0.1`, in the browser: the login only returns to the address registered in Cognito.
+For frontend development, run `make dev_serve` and `make frontend_dev` side by side, then open
+http://localhost:5173 (after logging in, you land on port 8000; go back to 5173).
+If there's no GPU quota, use `INSTANCE_TYPE=m7i.xlarge make aws_setup` (CPU only, slower).
+If your IP changes, rerun `make aws_setup` to allow SSH from the new one.
+
+REST API (FastAPI, interactive docs at `/docs`). Everything except `/api/auth/*` requires login
+and only shows the logged-in user's jobs:
 
 | Method | Path | Description |
 |--------|------|-------------|
+| GET | `/api/auth/login`, `/api/auth/logout` | Log in or out through Cognito |
+| GET | `/api/me` | Logged-in user's email |
 | GET | `/api/models` | Available models and their stems |
-| GET | `/api/info` | Compute device, upload limit, default model |
-| GET | `/api/jobs` | All jobs, newest first |
+| GET | `/api/info` | Upload limit, default model, accepted file types |
+| GET | `/api/jobs` | Your jobs, newest first |
 | POST | `/api/jobs` | Upload a song (`file`, `model` as multipart form) |
 | GET | `/api/jobs/{id}` | Job status and progress |
 | DELETE | `/api/jobs/{id}` | Delete a job and its files (not while running) |
 | GET | `/api/jobs/{id}/stems/{stem}` | Stem as 32-bit float WAV (`?download=true` to save) |
 | GET | `/api/jobs/{id}/stems.zip` | All stems in one ZIP |
-
-## Running on AWS
-
-In cloud mode the API puts songs into S3 and job ids into an SQS queue. A separate
-`stemsep worker` process takes jobs from the queue, separates them and uploads the stems (and a
-ZIP) back to S3. The browser downloads stems from S3 through short-lived signed URLs. The API and
-the worker run as systemd services on one EC2 GPU instance, which only your IP can reach, and the
-app asks for a password.
-
-```bash
-aws login              # session for your AWS account (region from ~/.aws/config)
-make aws_setup         # S3 bucket, SQS queue, IAM role, SSH key, g4dn.xlarge instance -> .env.aws
-make aws_deploy        # build the frontend, copy the code, start the services, print the URL
-make aws_stop          # stop the instance when you're done (it costs about $0.5 per hour)
-make aws_start && make aws_deploy   # later: start it again (the IP changes)
-```
-
-To demo from your laptop, run `make aws_serve`: the API runs on http://127.0.0.1:8000 but uses
-the same S3 bucket and SQS queue, and the worker on EC2 does the separations.
-
-For development there's a separate environment with its own bucket and queue, where the API
-and the worker both run on your laptop (no EC2, no password):
-
-```bash
-make aws_dev_setup     # stemsep-dev-* bucket and queue -> .env.aws.dev
-make dev_serve         # API on http://127.0.0.1:8000
-make dev_worker        # in a second terminal: separations on your laptop (MPS)
-```
-
-The password is `STEMSEP_PASSWORD` in `.env.aws`; any username works. If your IP changes, add it
-to the `stemsep` security group (or rerun `make aws_setup`). If there's no GPU quota, use
-`INSTANCE_TYPE=c7i.2xlarge make aws_setup` (CPU only, slower).
 
 ## Project Organization
 
