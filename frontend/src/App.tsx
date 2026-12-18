@@ -4,7 +4,6 @@ import { api, LOGOUT_URL, type Job, type ModelInfo, type ServerInfo } from "./ap
 import { JobList } from "./components/JobList";
 import { JobView } from "./components/JobView";
 import { UploadForm } from "./components/UploadForm";
-import { WaveIcon } from "./components/icons";
 import { baseName } from "./format";
 import { useJobs, useSelectedJobId } from "./hooks";
 
@@ -73,9 +72,7 @@ export function App() {
             select(null);
           }}
         >
-          <span className="brand-logo">
-            <WaveIcon size={18} />
-          </span>
+          <img className="brand-logo" src="/logo.svg" alt="" width={52} height={24} />
           stemsep
         </a>
         <span className="tagline">Music source separation</span>
@@ -135,11 +132,7 @@ export function App() {
 function EmptyState({ missing }: { missing: boolean }) {
   return (
     <div className="empty">
-      <div className="empty-art" aria-hidden="true">
-        {["vocals", "drums", "bass", "other"].map((s, i) => (
-          <span key={s} className={`empty-bar s${i}`} />
-        ))}
-      </div>
+      <img className="empty-logo" src="/logo.svg" alt="" width={320} height={147} />
       {missing ? (
         <>
           <h2>Job not found</h2>

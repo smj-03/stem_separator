@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "r
 import { stemUrl, type Job } from "../api";
 import { loadMixer, type LoadProgress, type MixerEngine } from "../audio/engine";
 import { formatBytes, formatTime } from "../format";
-import { sortStems, stemColor, stemStyle } from "../stems";
+import { sortStems, stemStyle } from "../stems";
 import { DownloadIcon, PauseIcon, PlayIcon, VolumeIcon } from "./icons";
 import { Waveform } from "./Waveform";
 
@@ -14,6 +14,9 @@ interface Channel {
 }
 
 const DEFAULT_CHANNEL: Channel = { volume: 1, muted: false, solo: false };
+
+// Słupki przebiegu są czarne na tle w kolorze stemu, jak klipy w aranżacji Abletona
+const WAVE_COLOR = "#000";
 
 // Stem słychać, gdy nie jest wyciszony i (nikt nie ma solo albo on sam ma solo)
 const isAudible = (channel: Channel, anySolo: boolean) =>
@@ -193,7 +196,7 @@ export function Mixer({ job }: { job: Job }) {
       <div className="transport">
         <button
           type="button"
-          className="play-btn"
+          className={`play-btn${playing ? " playing" : ""}`}
           onClick={togglePlay}
           aria-label={playing ? "Pause" : "Play"}
         >
@@ -243,10 +246,7 @@ export function Mixer({ job }: { job: Job }) {
               style={stemStyle(track.name)}
             >
               <div className="track-strip">
-                <div className="track-name">
-                  <span className="dot" />
-                  {track.name}
-                </div>
+                <div className="track-name">{track.name}</div>
                 <div className="track-controls">
                   <button
                     type="button"
@@ -290,7 +290,7 @@ export function Mixer({ job }: { job: Job }) {
               <Waveform
                 peaks={track.peaks}
                 scale={scale}
-                color={stemColor(track.name)}
+                color={WAVE_COLOR}
                 progress={fraction}
                 onSeek={(f) => seek(f * duration)}
               />
