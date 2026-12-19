@@ -8,6 +8,7 @@ from pathlib import Path
 import threading
 import time
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 import zipfile
 
 import boto3
@@ -284,6 +285,33 @@ def test_long_filename_keeps_extension(queue_url):
     job = client.get(f"/api/jobs/{job['id']}").json()
     assert job["status"] == "done"
     assert job["filename"] == "a" * 200 + ".wav"
+
+
+def test_finished_job_can_be_renamed(queue_url):
+    client = make_client(queue_url)
+    job_id = upload(client, name="My Song.wav").json()["id"]
+    make_worker(queue_url).poll(wait_s=0)
+    queued_id = upload(client).json()["id"]
+
+    response = client.patch(f"/api/jobs/{job_id}", json={"name": "  Better Name  "})
+    assert response.status_code == 200
+    # Rozszerzenie zostaje, więc plik wejściowy w S3 dalej się zgadza
+    assert response.json()["filename"] == "Better Name.wav"
+    assert client.get(f"/api/jobs/{job_id}").json()["filename"] == "Better Name.wav"
+    stem = client.get(f"/api/jobs/{job_id}/stems/vocals?download=true", follow_redirects=False)
+    query = parse_qs(urlsplit(stem.headers["location"]).query)
+    assert query["response-content-disposition"] == [
+        "attachment; filename*=UTF-8''Better%20Name%20-%20vocals.wav"
+    ]
+
+    for bad in ["", "   ", "a/b", "a\\b", "tab\there", "x" * 201]:
+        assert client.patch(f"/api/jobs/{job_id}", json={"name": bad}).status_code == 422
+    # Worker zapisuje całe zadanie, więc nazwę w kolejce nadpisałby; zmiana dopiero po separacji
+    assert client.patch(f"/api/jobs/{queued_id}", json={"name": "Later"}).status_code == 409
+    bob = make_client(queue_url, user="bob")
+    assert bob.patch(f"/api/jobs/{job_id}", json={"name": "Mine"}).status_code == 404
+    assert client.patch(f"/api/jobs/{'0' * 32}", json={"name": "Ghost"}).status_code == 404
+    assert client.get(f"/api/jobs/{job_id}").json()["filename"] == "Better Name.wav"
 
 
 def test_failed_separation_reports_error(queue_url):

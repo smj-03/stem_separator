@@ -71,6 +71,13 @@ export const api = {
   models: () => request<ModelInfo[]>("/api/models"),
   jobs: () => request<Job[]>("/api/jobs"),
   deleteJob: (id: string) => request<void>(`/api/jobs/${id}`, { method: "DELETE" }),
+  // Serwer zostawia rozszerzenie pliku, więc wysyłamy samą nazwę utworu
+  renameJob: (id: string, name: string) =>
+    request<Job>(`/api/jobs/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    }),
 
   // XMLHttpRequest zamiast fetch, bo tylko on raportuje postęp wysyłania
   uploadJob(file: File, model: string, onProgress: (fraction: number) => void): Promise<Job> {

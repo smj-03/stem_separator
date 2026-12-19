@@ -1,17 +1,15 @@
 import type { Job, ModelInfo } from "../api";
 import { baseName, formatWhen } from "../format";
 import { useNow } from "../hooks";
-import { TrashIcon } from "./icons";
 
 interface Props {
   jobs: Job[] | null;
   models: ModelInfo[];
   selectedId: string | null;
   onSelect: (id: string) => void;
-  onDelete: (job: Job) => void;
 }
 
-export function JobList({ jobs, models, selectedId, onSelect, onDelete }: Props) {
+export function JobList({ jobs, models, selectedId, onSelect }: Props) {
   // Odświeżamy etykiety typu "5 minutes ago"
   const now = useNow(30_000);
   const label = (id: string) => models.find((m) => m.id === id)?.label ?? id;
@@ -58,19 +56,6 @@ export function JobList({ jobs, models, selectedId, onSelect, onDelete }: Props)
                   )}
                 </div>
                 <StatusBadge job={job} />
-                <button
-                  type="button"
-                  className="icon-btn danger"
-                  title={job.status === "running" ? "Can't delete while running" : "Delete"}
-                  aria-label={`Delete ${job.filename}`}
-                  disabled={job.status === "running"}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDelete(job);
-                  }}
-                >
-                  <TrashIcon size={16} />
-                </button>
               </div>
             </li>
           ))}

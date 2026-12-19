@@ -36,6 +36,7 @@ from stemsep.api.jobs import (
     SeparatorFactory,
     UploadTooLarge,
     new_job,
+    renamed_filename,
     utc_now,
     write_stems_zip,
 )
@@ -202,6 +203,19 @@ class CloudJobManager:
         self.store.put(job)
         body = json.dumps({"user_id": user_id, "job_id": job.id})
         self.sqs.send_message(QueueUrl=self.queue_url, MessageBody=body)
+        return job
+
+    def rename(self, user_id: str, job_id: str, name: str) -> Job:
+        """Zmienia nazwę zakończonego zadania (ValueError dla niepoprawnej nazwy)."""
+        job = self.store.get(user_id, job_id)
+        if job.status in (JobStatus.QUEUED, JobStatus.RUNNING):
+            raise JobBusy(job_id)
+        job = job.model_copy(update={"filename": renamed_filename(job.filename, name)})
+        try:
+            # Warunek na status: zadanie nie zostało w międzyczasie usunięte
+            self.store.put(job, only_if_status=job.status)
+        except JobConflict:
+            raise JobNotFound(job_id) from None
         return job
 
     def delete(self, user_id: str, job_id: str) -> None:

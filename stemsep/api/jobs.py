@@ -18,6 +18,10 @@ from stemsep.separation import BaseSeparator
 SeparatorFactory = Callable[[str, str | None], BaseSeparator]
 
 
+# Najdłuższa nazwa utworu (bez rozszerzenia), przy przesyłaniu i przy zmianie nazwy
+MAX_NAME_LENGTH = 200
+
+
 class JobStatus(str, Enum):
     QUEUED = "queued"
     RUNNING = "running"
@@ -51,7 +55,11 @@ class JobNotFound(KeyError):
 
 
 class JobBusy(RuntimeError):
-    """Zadania w trakcie separacji nie da się usunąć (obliczeń PyTorcha nie przerwiemy)."""
+    """Zadanie jest jeszcze przetwarzane, więc nie można go teraz zmienić.
+
+    Usuwanie blokuje separacja w toku (obliczeń PyTorcha nie przerwiemy), a zmianę nazwy
+    także kolejka, bo worker zapisuje całe zadanie i nadpisałby nową nazwę.
+    """
 
 
 class JobConflict(RuntimeError):
@@ -71,10 +79,25 @@ def new_job(user_id: str, filename: str, model: str) -> Job:
     # Zostawiamy samą nazwę pliku, bez ewentualnej ścieżki od klienta; skracamy nazwę,
     # ale nie rozszerzenie, bo od niego zależy input.<ext> i dekodowanie
     name = Path(filename)
-    filename = (name.stem[:200] or "audio") + name.suffix
+    filename = (name.stem[:MAX_NAME_LENGTH] or "audio") + name.suffix
     return Job(
         id=uuid.uuid4().hex, user_id=user_id, filename=filename, model=model, created_at=utc_now()
     )
+
+
+def renamed_filename(filename: str, name: str) -> str:
+    """Nowa nazwa pliku: nazwa od użytkownika i dotychczasowe rozszerzenie.
+
+    Rozszerzenia nie zmieniamy, bo od niego zależy klucz pliku wejściowego w S3.
+    """
+    name = name.strip()
+    if not name:
+        raise ValueError("Name can't be empty")
+    if len(name) > MAX_NAME_LENGTH:
+        raise ValueError(f"Name can't be longer than {MAX_NAME_LENGTH} characters")
+    if "/" in name or "\\" in name or not name.isprintable():
+        raise ValueError("Name can't contain slashes or control characters")
+    return name + Path(filename).suffix
 
 
 def write_stems_zip(dst: Path, job: Job, stems: dict[str, Path]) -> None:

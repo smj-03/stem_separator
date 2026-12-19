@@ -4,7 +4,7 @@ import { stemUrl, type Job } from "../api";
 import { loadMixer, type LoadProgress, type MixerEngine } from "../audio/engine";
 import { formatBytes, formatTime } from "../format";
 import { sortStems, stemStyle } from "../stems";
-import { DownloadIcon, PauseIcon, PlayIcon, VolumeIcon } from "./icons";
+import { DownloadIcon, PauseIcon, PlayIcon, StopIcon, VolumeIcon } from "./icons";
 import { Waveform } from "./Waveform";
 
 interface Channel {
@@ -114,6 +114,15 @@ export function Mixer({ job }: { job: Job }) {
     setPlaying(engine.isPlaying);
   }, [engine]);
 
+  // Stop jak w Abletonie: zatrzymuje odtwarzanie i wraca na początek utworu
+  const stop = useCallback(() => {
+    if (!engine) return;
+    engine.pause();
+    engine.seek(0);
+    setPlaying(false);
+    setPosition(0);
+  }, [engine]);
+
   const seek = useCallback(
     (seconds: number) => {
       if (!engine) return;
@@ -195,18 +204,29 @@ export function Mixer({ job }: { job: Job }) {
   return (
     <div className="panel mixer">
       <div className="transport">
-        <button
-          type="button"
-          className={`play-btn${playing ? " playing" : ""}`}
-          onClick={togglePlay}
-          aria-label={playing ? "Pause" : "Play"}
-        >
-          {playing ? <PauseIcon size={20} /> : <PlayIcon size={20} />}
-        </button>
-        <span className="time">
-          {formatTime(position)}
-          <span className="muted"> / {formatTime(duration)}</span>
-        </span>
+        <div className="transport-head">
+          <button
+            type="button"
+            className={`transport-btn${playing ? " playing" : ""}`}
+            onClick={togglePlay}
+            aria-label={playing ? "Pause" : "Play"}
+          >
+            {playing ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
+          </button>
+          <button
+            type="button"
+            className="transport-btn"
+            onClick={stop}
+            aria-label="Stop"
+            title="Stop and go back to the start"
+          >
+            <StopIcon size={16} />
+          </button>
+          <span className="time">
+            {formatTime(position)}
+            <span className="muted"> / {formatTime(duration)}</span>
+          </span>
+        </div>
         <input
           type="range"
           className="seek"
@@ -301,7 +321,7 @@ export function Mixer({ job }: { job: Job }) {
       </div>
 
       <p className="hint">
-        Space to play/pause · click or drag a waveform to seek · M mutes, S solos a stem
+        Space to Play/Pause · Click or Drag a waveform to seek · M Mutes, S Solos
       </p>
     </div>
   );

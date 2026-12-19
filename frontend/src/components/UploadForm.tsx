@@ -1,11 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
+import { useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
 
 import { api, type Job, type ModelInfo, type ServerInfo } from "../api";
 import { formatBytes } from "../format";
 import { stemStyle } from "../stems";
 import { UploadIcon } from "./icons";
-
-const MODEL_STORAGE_KEY = "stemsep.model";
 
 interface Props {
   models: ModelInfo[];
@@ -15,18 +13,12 @@ interface Props {
 
 export function UploadForm({ models, info, onCreated }: Props) {
   const [file, setFile] = useState<File | null>(null);
-  const [model, setModel] = useState(() => localStorage.getItem(MODEL_STORAGE_KEY) ?? "");
+  // Pusty wybór pokazuje podpowiedź "Choose a model"; stemy i opis pojawiają się po wyborze
+  const [model, setModel] = useState("");
   const [dragging, setDragging] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-
-  // Model zapamiętany z poprzedniej wizyty, o ile nadal jest dostępny; inaczej domyślny z serwera
-  useEffect(() => {
-    if (models.length && !models.some((m) => m.id === model)) {
-      setModel(info?.default_model ?? models[0].id);
-    }
-  }, [models, info, model]);
 
   const families = useMemo(() => {
     const groups = new Map<string, ModelInfo[]>();
@@ -66,7 +58,6 @@ export function UploadForm({ models, info, onCreated }: Props) {
     setUploadProgress(0);
     try {
       const job = await api.uploadJob(file, model, setUploadProgress);
-      localStorage.setItem(MODEL_STORAGE_KEY, model);
       setFile(null);
       if (inputRef.current) inputRef.current.value = "";
       onCreated(job);
@@ -79,7 +70,7 @@ export function UploadForm({ models, info, onCreated }: Props) {
 
   return (
     <form className="panel upload" onSubmit={submit}>
-      <h2 className="panel-title">New separation</h2>
+      <h2 className="panel-title">New Separation</h2>
 
       <label
         className={`dropzone${dragging ? " dragging" : ""}${file ? " has-file" : ""}`}
@@ -111,24 +102,29 @@ export function UploadForm({ models, info, onCreated }: Props) {
         )}
       </label>
 
-      <label className="field">
-        <span className="field-label">Model</span>
-        <select value={model} onChange={(e) => setModel(e.target.value)} disabled={uploading}>
-          {families.map(([family, items]) => (
-            <optgroup key={family} label={family}>
-              {items.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
-      </label>
+      <select
+        aria-label="Model"
+        className={model ? undefined : "placeholder"}
+        value={model}
+        onChange={(e) => setModel(e.target.value)}
+        disabled={uploading}
+      >
+        <option value="" disabled>
+          Choose a model
+        </option>
+        {families.map(([family, items]) => (
+          <optgroup key={family} label={family}>
+            {items.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
 
       {selected && (
         <div className="model-info">
-          <p>{selected.description}</p>
           <div className="stem-chips">
             {selected.stems.map((s) => (
               <span key={s} className="stem-chip" style={stemStyle(s)}>
@@ -136,13 +132,14 @@ export function UploadForm({ models, info, onCreated }: Props) {
               </span>
             ))}
           </div>
+          <p>{selected.description}</p>
         </div>
       )}
 
       {error && <p className="form-error">{error}</p>}
 
       <button className="btn btn-primary" type="submit" disabled={!file || !model || uploading}>
-        {uploading ? `Uploading… ${Math.round((uploadProgress ?? 0) * 100)}%` : "Separate stems"}
+        {uploading ? `Uploading… ${Math.round((uploadProgress ?? 0) * 100)}%` : "Separate"}
       </button>
       {uploading && (
         <div className="progress small">

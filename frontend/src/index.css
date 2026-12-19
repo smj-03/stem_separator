@@ -89,7 +89,7 @@ code {
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 4px;
   font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.03em;
@@ -102,6 +102,12 @@ code {
   width: auto;
 }
 
+/* Małe litery leżą poniżej środka wiersza, więc podnosimy napis do osi logo */
+.brand-name {
+  position: relative;
+  top: -2.5px;
+}
+
 .tagline {
   padding-left: 16px;
   border-left: 1px solid var(--line-soft);
@@ -110,12 +116,8 @@ code {
   line-height: 20px;
 }
 
-.account {
+.logout {
   margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 13px;
 }
 
 .banner {
@@ -152,7 +154,16 @@ code {
   border-right: 1px solid var(--ink);
 }
 
+/* Treść ze stopką: przy krótkiej treści stopka leży na dole okna, obok adresu z panelu */
+.main-column {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .content {
+  flex: 1;
   min-width: 0;
   padding: 24px;
 }
@@ -171,6 +182,21 @@ code {
 
 .sidebar > .history {
   border-bottom: 0;
+}
+
+/* Historia zajmuje całą wolną wysokość, więc adres zawsze leży na dole panelu */
+.account,
+.footer {
+  flex-shrink: 0;
+  padding: 7px 16px;
+  background: var(--strip);
+  border-top: 1px solid var(--ink);
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .panel-title {
@@ -197,6 +223,7 @@ code {
 @media (max-width: 900px) {
   .layout {
     grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
   }
   .sidebar {
     position: static;
@@ -211,12 +238,6 @@ code {
     padding: 16px;
   }
   .tagline {
-    display: none;
-  }
-}
-
-@media (max-width: 560px) {
-  .account .muted {
     display: none;
   }
 }
@@ -261,29 +282,26 @@ code {
   background: var(--strip);
 }
 
-.btn-ghost.danger:hover:not(:disabled) {
-  background: var(--danger);
-}
-
 .icon-btn {
   display: inline-grid;
   place-items: center;
   width: 28px;
   height: 28px;
+  padding: 0;
   border: 1px solid transparent;
   background: transparent;
   cursor: pointer;
   flex-shrink: 0;
 }
 
-.icon-btn:hover:not(:disabled) {
+.icon-btn:hover:not(:disabled),
+.icon-btn[aria-expanded="true"] {
   border-color: var(--ink);
   background: rgba(0, 0, 0, 0.08);
 }
 
-.icon-btn.danger:hover:not(:disabled) {
-  background: var(--danger);
-  color: var(--ink);
+.icon-btn:active:not(:disabled) {
+  transform: translateY(1px);
 }
 
 .icon-btn:disabled {
@@ -302,15 +320,13 @@ select {
   cursor: pointer;
 }
 
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+/* Nie wybrano modelu: podpowiedź "Choose a model" wyszarzona, opcje na liście normalnie */
+select.placeholder {
+  color: var(--muted);
 }
 
-.field-label {
-  font-size: 12px;
-  font-weight: 700;
+select.placeholder option {
+  color: var(--ink);
 }
 
 .form-error {
@@ -433,7 +449,7 @@ input[type="range"]::-moz-range-thumb {
   padding: 0 6px;
   border: 1px solid var(--ink);
   background: var(--stem);
-  color: var(--stem-ink);
+  color: var(--ink);
   font-size: 12px;
   font-weight: 700;
   line-height: 18px;
@@ -501,7 +517,7 @@ input[type="range"]::-moz-range-thumb {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 10px 9px 16px;
+  padding: 9px 16px;
   border-bottom: 1px solid var(--line-soft);
   cursor: pointer;
 }
@@ -525,16 +541,6 @@ input[type="range"]::-moz-range-thumb {
 
 .job-item.selected .progress-bar {
   background: var(--paper);
-}
-
-.job-item .icon-btn {
-  opacity: 0;
-}
-
-.job-item:hover .icon-btn:not(:disabled),
-.job-item.selected .icon-btn:not(:disabled),
-.job-item .icon-btn:focus-visible {
-  opacity: 1;
 }
 
 .job-item-main {
@@ -602,21 +608,85 @@ input[type="range"]::-moz-range-thumb {
   gap: 14px;
 }
 
+/* Duża czcionka ma nad literami pusty pas; ujemny margines wyrównuje odstęp nad tytułem
+   do odstępu z lewej (mierzone do krawędzi liter) */
 .job-title {
   display: flex;
   align-items: center;
   gap: 14px;
   min-width: 0;
+  margin-top: -14px;
 }
 
-.job-title h1 {
+.job-title h1,
+.title-input {
   font-size: 36px;
   line-height: 1.1;
   font-weight: 700;
   letter-spacing: -0.03em;
+}
+
+.job-title h1 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Trzy kropki zawsze przy prawej krawędzi, niezależnie od długości tytułu */
+.job-menu {
+  position: relative;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+}
+
+.menu button {
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu button + button {
+  border-top: 1px solid var(--ink);
+}
+
+.menu button:hover:not(:disabled) {
+  background: var(--strip);
+}
+
+.menu button.danger:hover:not(:disabled) {
+  background: var(--danger);
+}
+
+.menu button:disabled {
+  color: var(--muted);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Edycja nazwy wygląda jak sam tytuł: bez ramki i tła, widać tylko migający kursor */
+.title-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
 }
 
 /* Parametry zadania jako rząd pól, jak parametry urządzenia w Abletonie;
@@ -625,8 +695,6 @@ input[type="range"]::-moz-range-thumb {
   display: flex;
   flex-wrap: wrap;
   gap: 1px;
-  align-self: flex-start;
-  max-width: 100%;
   margin: 0;
   border: 1px solid var(--ink);
   background: var(--ink);
@@ -679,7 +747,11 @@ input[type="range"]::-moz-range-thumb {
 }
 
 @media (max-width: 900px) {
-  .job-title h1 {
+  .job-title {
+    margin-top: -4px;
+  }
+  .job-title h1,
+  .title-input {
     font-size: 28px;
   }
 }
@@ -693,6 +765,8 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .mixer {
+  /* Szerokość nagłówka ścieżki; transport używa jej, żeby suwak zaczynał się razem z przebiegami */
+  --strip-w: 220px;
   display: flex;
   flex-direction: column;
   padding: 0;
@@ -700,21 +774,38 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .transport {
+  /* Wspólna wysokość przycisków transportu, licznika czasu i "Reset mix" */
+  --control-h: 32px;
+  /* Jeden odstęp dla wszystkiego: między elementami, wierszami i od krawędzi */
+  --transport-gap: 10px;
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 10px 14px;
+  gap: var(--transport-gap);
+  padding: var(--transport-gap);
   background: var(--strip);
   border-bottom: 1px solid var(--ink);
   flex-wrap: wrap;
 }
 
-/* Jak w Abletonie: przycisk play robi się zielony, gdy utwór gra */
-.play-btn {
+/* Play, stop i czas zajmują szerokość nagłówka ścieżki (z odstępami po bokach),
+   więc suwak pozycji zaczyna się dokładnie nad lewą krawędzią przebiegów */
+.transport-head {
+  display: flex;
+  gap: var(--transport-gap);
+  width: calc(var(--strip-w) - 2 * var(--transport-gap));
+  flex-shrink: 0;
+}
+
+.transport-head .time {
+  flex: 1;
+}
+
+/* Przycisk play robi się fioletowy z białą ikoną, gdy utwór gra */
+.transport-btn {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: var(--control-h);
+  height: var(--control-h);
   border: 1px solid var(--ink);
   background: var(--paper);
   cursor: pointer;
@@ -722,26 +813,36 @@ input[type="range"]::-moz-range-thumb {
   transition: background 0.1s;
 }
 
-.play-btn:hover {
+.transport-btn:hover {
   background: var(--lilac-tint);
 }
 
-.play-btn.playing {
-  background: var(--green);
+.transport-btn.playing {
+  background: var(--lilac);
+  color: var(--paper);
 }
 
-.play-btn:active {
+.transport-btn:active {
   transform: translateY(1px);
 }
 
 .time {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-h);
   min-width: 108px;
-  padding: 4px 8px;
+  padding: 0 8px;
   border: 1px solid var(--ink);
   background: var(--paper);
   font-weight: 700;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+
+.transport .btn {
+  height: var(--control-h);
+  padding-block: 0;
 }
 
 .seek {
@@ -753,7 +854,7 @@ input[type="range"]::-moz-range-thumb {
 .master {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--transport-gap);
 }
 
 .master input {
@@ -763,7 +864,7 @@ input[type="range"]::-moz-range-thumb {
 
 .track {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-columns: var(--strip-w) minmax(0, 1fr);
   border-bottom: 1px solid var(--ink);
 }
 
@@ -771,7 +872,6 @@ input[type="range"]::-moz-range-thumb {
    ustawiony w atrybucie style ścieżki, więc nadpisujemy go na jej dzieciach. */
 .track.silent > * {
   --stem: #cfcfcf;
-  --stem-ink: var(--ink);
 }
 
 .track.silent .waveform-canvas {
@@ -785,7 +885,6 @@ input[type="range"]::-moz-range-thumb {
   gap: 8px;
   padding: 8px 8px 8px 12px;
   background: var(--stem);
-  color: var(--stem-ink);
   border-right: 1px solid var(--ink);
   transition: background 0.15s;
 }
@@ -803,7 +902,7 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .track-controls .volume {
-  --track-color: var(--stem-ink);
+  --track-color: var(--ink);
   --rest-color: rgba(0, 0, 0, 0.25);
   flex: 1;
   min-width: 0;
@@ -828,9 +927,13 @@ input[type="range"]::-moz-range-thumb {
   background: var(--strip);
 }
 
-.toggle.on {
-  background: var(--ink);
-  color: var(--paper);
+/* Włączone M i S mają własne kolory, żeby z daleka było widać, co jest wyciszone, a co solo */
+.toggle.mute.on {
+  background: var(--danger);
+}
+
+.toggle.solo.on {
+  background: var(--butter);
 }
 
 /* Przebieg jak klip w aranżacji: jasny odcień koloru stemu i czarne słupki */

@@ -61,6 +61,18 @@ export function App() {
     refresh();
   }
 
+  async function onRename(job: Job, name: string) {
+    setActionError(null);
+    try {
+      const renamed = await api.renameJob(job.id, name);
+      setJobs((prev) => prev?.map((j) => (j.id === renamed.id ? renamed : j)) ?? null);
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : String(e));
+    }
+    // Odpytanie w toku mogło jeszcze nieść starą nazwę: zaczynamy je od nowa
+    refresh();
+  }
+
   // Pozycja w kolejce: zadania czekające dłużej + ewentualnie to, które właśnie się liczy
   const queuePosition = (job: Job) =>
     job.status !== "queued" || !jobs
@@ -80,26 +92,23 @@ export function App() {
           }}
         >
           <img className="brand-logo" src="/logo.svg" alt="" width={52} height={24} />
-          stemsep
+          <span className="brand-name">stemsep.</span>
         </a>
-        <span className="tagline">Music source separation</span>
+        <span className="tagline">Music Source Separation</span>
         {email && (
-          <span className="account">
-            <span className="muted">{email}</span>
-            <a
-              className="btn btn-ghost"
-              href={LOGOUT_URL}
-              onClick={(e) => {
-                // Stemy zostają na dysku przeglądarki, więc kasujemy je przed wylogowaniem
-                e.preventDefault();
-                void clearStemCache().finally(() => {
-                  window.location.href = LOGOUT_URL;
-                });
-              }}
-            >
-              Log out
-            </a>
-          </span>
+          <a
+            className="btn btn-ghost logout"
+            href={LOGOUT_URL}
+            onClick={(e) => {
+              // Stemy zostają na dysku przeglądarki, więc kasujemy je przed wylogowaniem
+              e.preventDefault();
+              void clearStemCache().finally(() => {
+                window.location.href = LOGOUT_URL;
+              });
+            }}
+          >
+            Log out
+          </a>
         )}
       </header>
 
@@ -125,22 +134,30 @@ export function App() {
             models={models}
             selectedId={selectedId}
             onSelect={select}
-            onDelete={onDelete}
           />
+          {email && (
+            <p className="account" title={email}>
+              {email}
+            </p>
+          )}
         </aside>
 
-        <section className="content">
-          {selected ? (
-            <JobView
-              job={selected}
-              model={models.find((m) => m.id === selected.model)}
-              queuePosition={queuePosition(selected)}
-              onDelete={onDelete}
-            />
-          ) : (
-            <EmptyState missing={selectedId !== null && jobs !== null} />
-          )}
-        </section>
+        <div className="main-column">
+          <section className="content">
+            {selected ? (
+              <JobView
+                job={selected}
+                model={models.find((m) => m.id === selected.model)}
+                queuePosition={queuePosition(selected)}
+                onDelete={onDelete}
+                onRename={onRename}
+              />
+            ) : (
+              <EmptyState missing={selectedId !== null && jobs !== null} />
+            )}
+          </section>
+          <footer className="footer">© 2026 Szymon Chwastek</footer>
+        </div>
       </main>
     </div>
   );

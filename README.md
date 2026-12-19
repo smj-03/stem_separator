@@ -66,6 +66,7 @@ and only shows the logged-in user's jobs:
 | GET | `/api/jobs` | Your jobs, newest first |
 | POST | `/api/jobs` | Upload a song (`file`, `model` as multipart form) |
 | GET | `/api/jobs/{id}` | Job status and progress |
+| PATCH | `/api/jobs/{id}` | Rename a finished job's song (JSON `{"name": "..."}`, extension is kept) |
 | DELETE | `/api/jobs/{id}` | Delete a job and its files (not while running) |
 | GET | `/api/jobs/{id}/stems/{stem}` | Stem as 32-bit float WAV (`?download=true` to save) |
 | GET | `/api/jobs/{id}/stems.zip` | All stems in one ZIP |

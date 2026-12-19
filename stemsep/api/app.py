@@ -48,6 +48,10 @@ class Me(BaseModel):
     email: str
 
 
+class RenameJob(BaseModel):
+    name: str
+
+
 def create_app(
     jobs: CloudJobManager,
     auth: CognitoAuth,
@@ -139,6 +143,19 @@ def create_app(
     @api.get("/jobs/{job_id}")
     def read_job(request: Request, job_id: str) -> Job:
         return get_job(request, job_id)
+
+    @api.patch("/jobs/{job_id}")
+    def rename_job(request: Request, job_id: str, body: RenameJob) -> Job:
+        try:
+            return jobs.rename(current_user(request).id, job_id, body.name)
+        except JobNotFound:
+            raise HTTPException(404, "Job not found") from None
+        except JobBusy:
+            raise HTTPException(
+                409, "The song can be renamed once its separation has finished"
+            ) from None
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
 
     @api.delete("/jobs/{job_id}", status_code=204)
     def delete_job(request: Request, job_id: str) -> Response:
