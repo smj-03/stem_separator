@@ -4,15 +4,19 @@ interface Props {
   peaks: Float32Array;
   scale: number; // wspólna skala dla wszystkich stemów: zachowuje różnice głośności między nimi
   color: string;
-  progress: number; // 0-1, pozycja głowicy
+  progress: number; // 0-1, pozycja odtwarzania
   onSeek: (fraction: number) => void;
 }
 
 const BAR_WIDTH = 2;
 const BAR_GAP = 1;
+// Odstęp od krawędzi: bez niego skrajne słupki zlewają się z czarnymi obramowaniami
+// i wyglądają na szersze od pozostałych
+const EDGE_PAD = BAR_GAP;
 
-// Przebieg rysujemy raz (przy zmianie rozmiaru), a głowicę i zagraną część nakładamy
-// zwykłymi elementami HTML, żeby nie przerysowywać canvasa 60 razy na sekundę.
+// Przebieg rysujemy raz (przy zmianie rozmiaru), a zagraną część nakładamy zwykłym
+// elementem HTML, żeby nie przerysowywać canvasa 60 razy na sekundę. Pozycję pokazuje
+// sama granica zacienionej części, bez osobnej linii głowicy.
 export function Waveform({ peaks, scale, color, progress, onSeek }: Props) {
   const percent = `${Math.min(Math.max(progress, 0), 1) * 100}%`;
 
@@ -34,7 +38,6 @@ export function Waveform({ peaks, scale, color, progress, onSeek }: Props) {
     >
       <WaveCanvas peaks={peaks} scale={scale} color={color} />
       <div className="waveform-played" style={{ width: percent }} />
-      <div className="waveform-head" style={{ left: percent }} />
     </div>
   );
 }
@@ -71,7 +74,10 @@ const WaveCanvas = memo(function WaveCanvas({
     ctx.clearRect(0, 0, size.width, size.height);
     ctx.fillStyle = color;
 
-    const bars = Math.floor(size.width / (BAR_WIDTH + BAR_GAP));
+    // Słupki wyśrodkowane w obszarze bez marginesów, więc odstęp z obu stron jest równy
+    const area = size.width - 2 * EDGE_PAD;
+    const bars = Math.floor((area + BAR_GAP) / (BAR_WIDTH + BAR_GAP));
+    const offset = EDGE_PAD + Math.floor((area - (bars * (BAR_WIDTH + BAR_GAP) - BAR_GAP)) / 2);
     const mid = size.height / 2;
     for (let i = 0; i < bars; i++) {
       // Każdy słupek to maksimum z odpowiadającego mu fragmentu obwiedni
@@ -80,7 +86,7 @@ const WaveCanvas = memo(function WaveCanvas({
       let max = 0;
       for (let j = start; j < end; j++) max = Math.max(max, peaks[j]);
       const h = Math.max((max / scale) * mid * 0.95, 0.75);
-      ctx.fillRect(i * (BAR_WIDTH + BAR_GAP), mid - h, BAR_WIDTH, h * 2);
+      ctx.fillRect(offset + i * (BAR_WIDTH + BAR_GAP), mid - h, BAR_WIDTH, h * 2);
     }
   }, [peaks, scale, color, size]);
 

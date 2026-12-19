@@ -859,15 +859,6 @@ input[type="range"]::-moz-range-thumb {
   pointer-events: none;
 }
 
-.waveform-head {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--ink);
-  pointer-events: none;
-}
-
 /* Podpowiedź jako pasek stanu na dole miksera */
 .hint {
   padding: 6px 14px;
