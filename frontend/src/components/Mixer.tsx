@@ -42,6 +42,7 @@ export function Mixer({ job }: { job: Job }) {
     const stems = sortStems(stemsKey.split(","));
 
     loadMixer(
+      job.id,
       stems.map((name) => ({ name, url: stemUrl(job.id, name) })),
       job.sample_rate,
       controller.signal,

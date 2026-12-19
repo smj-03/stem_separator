@@ -6,6 +6,8 @@
 //
 // Graf: AudioBufferSourceNode (jeden na stem) -> GainNode stemu -> GainNode master -> wyjście
 
+import { readCachedStem, storeStem } from "./stemCache";
+
 export interface StemTrack {
   name: string;
   buffer: AudioBuffer;
@@ -130,8 +132,9 @@ export interface LoadProgress {
   total: number;
 }
 
-// Pobiera i dekoduje wszystkie stemy, raportując łączny postęp pobierania
+// Pobiera (albo czyta z cache) i dekoduje wszystkie stemy, raportując łączny postęp
 export async function loadMixer(
+  jobId: string,
   stems: { name: string; url: string }[],
   sampleRate: number | null,
   signal: AbortSignal,
@@ -148,7 +151,7 @@ export async function loadMixer(
 
     const buffers = await Promise.all(
       stems.map(async (stem, i) => {
-        const data = await fetchWithProgress(stem.url, signal, (loaded, total) => {
+        const data = await loadStem(jobId, stem.url, signal, (loaded, total) => {
           progress[i] = { loaded, total };
           report();
         });
@@ -179,6 +182,22 @@ function createContext(sampleRate: number | null): AudioContext {
     }
   }
   return new AudioContext({ latencyHint: "playback" });
+}
+
+async function loadStem(
+  jobId: string,
+  url: string,
+  signal: AbortSignal,
+  onProgress: (loaded: number, total: number) => void,
+): Promise<ArrayBuffer> {
+  const cached = await readCachedStem(jobId, url);
+  if (cached) {
+    onProgress(cached.byteLength, cached.byteLength);
+    return cached;
+  }
+  const data = await fetchWithProgress(url, signal, onProgress);
+  storeStem(jobId, url, data);
+  return data;
 }
 
 async function fetchWithProgress(

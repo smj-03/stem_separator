@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { api, LOGOUT_URL, type Job, type ModelInfo, type ServerInfo } from "./api";
+import { clearStemCache, pruneStemCache } from "./audio/stemCache";
 import { JobList } from "./components/JobList";
 import { JobView } from "./components/JobView";
 import { UploadForm } from "./components/UploadForm";
@@ -27,6 +28,12 @@ export function App() {
       })
       .catch(() => {});
   }, [info, jobsError]);
+
+  // Lista jest odpytywana co kilka sekund, więc sprzątamy cache tylko, gdy zmienią się id zadań
+  const jobIds = jobs?.map((j) => j.id).join(",") ?? null;
+  useEffect(() => {
+    if (jobIds !== null) void pruneStemCache(jobIds ? jobIds.split(",") : []);
+  }, [jobIds]);
 
   const selected = jobs?.find((j) => j.id === selectedId) ?? null;
 
@@ -79,7 +86,17 @@ export function App() {
         {email && (
           <span className="account">
             <span className="muted">{email}</span>
-            <a className="btn btn-ghost" href={LOGOUT_URL}>
+            <a
+              className="btn btn-ghost"
+              href={LOGOUT_URL}
+              onClick={(e) => {
+                // Stemy zostają na dysku przeglądarki, więc kasujemy je przed wylogowaniem
+                e.preventDefault();
+                void clearStemCache().finally(() => {
+                  window.location.href = LOGOUT_URL;
+                });
+              }}
+            >
               Log out
             </a>
           </span>
