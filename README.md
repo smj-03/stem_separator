@@ -47,6 +47,9 @@ make aws_serve         # API and frontend on http://localhost:8000
 make aws_stop          # stop the instance when you're done; `make aws_start` to resume
 ```
 
+The login page is hosted by Cognito and styled by `scripts/login_style.py`. After changing the
+app's colors or logo, run `make dev_login_style` (or `make aws_login_style`) to update it.
+
 New users sign up on the login page and confirm their email with a code. Use `localhost`, not
 `127.0.0.1`, in the browser: the login only returns to the address registered in Cognito.
 For frontend development, run `make dev_serve` and `make frontend_dev` side by side, then open

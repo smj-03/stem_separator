@@ -110,6 +110,11 @@ aws_start:
 	aws ec2 start-instances --instance-ids $(AWS_INSTANCE) >/dev/null
 	aws ec2 wait instance-running --instance-ids $(AWS_INSTANCE)
 
+## Make the production Cognito login page look like the app (done by aws_setup too)
+.PHONY: aws_login_style
+aws_login_style:
+	set -a && . ./.env.aws && set +a && uv run python scripts/login_style.py
+
 ## Run the API with login on http://localhost:8000 against production (worker runs on EC2)
 .PHONY: aws_serve
 aws_serve:
@@ -119,6 +124,11 @@ aws_serve:
 .PHONY: aws_dev_setup
 aws_dev_setup:
 	STAGE=dev bash scripts/aws_setup.sh
+
+## Make the dev Cognito login page look like the app (done by aws_dev_setup too)
+.PHONY: dev_login_style
+dev_login_style:
+	set -a && . ./.env.aws.dev && set +a && uv run python scripts/login_style.py
 
 ## Run the API with login on http://localhost:8000 against the dev resources
 .PHONY: dev_serve

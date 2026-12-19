@@ -97,6 +97,10 @@ STEMSEP_COGNITO_POOL_ID=$POOL_ID
 STEMSEP_COGNITO_CLIENT_ID=$CLIENT_ID
 STEMSEP_COGNITO_CLIENT_SECRET=$CLIENT_SECRET
 EOF
+
+# --- Strona logowania Cognito w stylu aplikacji ---
+(set -a && . "./$ENV_FILE" && set +a && uv run python scripts/login_style.py)
+
 if [ -n "$STAGE" ]; then
   echo "Done: $ENV_FILE. Run 'make dev_serve' and 'make dev_worker', then open $PUBLIC_URL."
   exit 0
