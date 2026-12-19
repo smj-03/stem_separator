@@ -91,8 +91,8 @@ export function App() {
             select(null);
           }}
         >
-          <img className="brand-logo" src="/logo.svg" alt="" width={52} height={24} />
-          <span className="brand-name">stemsep.</span>
+          <img className="brand-logo" src="/logo.svg" alt="" width={66} height={30} />
+          <span className="brand-name wordmark">stemsep.</span>
         </a>
         <span className="tagline">Music Source Separation</span>
         {email && (
@@ -174,7 +174,9 @@ function EmptyState({ missing }: { missing: boolean }) {
         </>
       ) : (
         <>
-          <h2>Split a song into stems</h2>
+          <h2>
+            Welcome to <span className="wordmark">stemsep.</span>
+          </h2>
           <p className="muted">
             Upload a track, pick a model and listen to vocals, drums, bass and the rest
             separately. Mute, solo and mix them, then download the WAV files.

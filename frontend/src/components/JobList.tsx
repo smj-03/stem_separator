@@ -66,9 +66,6 @@ export function JobList({ jobs, models, selectedId, onSelect }: Props) {
 }
 
 export function StatusBadge({ job }: { job: Job }) {
-  const text =
-    job.status === "running" && job.progress !== null
-      ? `${Math.round(job.progress * 100)}%`
-      : { queued: "Queued", running: "Running", done: "Done", failed: "Failed" }[job.status];
+  const text = { queued: "Queued", running: "Running", done: "Done", failed: "Failed" }[job.status];
   return <span className={`badge badge-${job.status}`}>{text}</span>;
 }

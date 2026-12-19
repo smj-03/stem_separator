@@ -6,6 +6,7 @@
   --ink: #000;
   --paper: #fff;
   --chassis: #d9d9d9;
+  --chassis-stripe: #cccccc;
   --strip: #ececec;
   --line-soft: #c4c4c4;
   --muted: #555;
@@ -24,7 +25,13 @@
   font-size: 14px;
   line-height: 1.45;
   color: var(--ink);
-  background: var(--chassis);
+  /* Ledwo widoczne ukośne paski; przejścia co 0,5 px wygładzają krawędzie */
+  background: repeating-linear-gradient(
+    135deg,
+    var(--chassis) 0 3.5px,
+    var(--chassis-stripe) 4px 5.5px,
+    var(--chassis) 6px
+  );
   -webkit-font-smoothing: antialiased;
 }
 
@@ -90,7 +97,7 @@ code {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 700;
   letter-spacing: -0.03em;
   text-decoration: none;
@@ -98,14 +105,24 @@ code {
 
 .brand-logo {
   display: block;
-  height: 24px;
+  height: 30px;
   width: auto;
 }
 
 /* Małe litery leżą poniżej środka wiersza, więc podnosimy napis do osi logo */
 .brand-name {
   position: relative;
-  top: -2.5px;
+  top: -2px;
+}
+
+/* Nazwa aplikacji pikselową czcionką; 1.1em wyrównuje wysokość liter do Helvetiki obok */
+.wordmark {
+  color: var(--lilac-dark);
+  font-family: "Pixelify Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-size: 1.1em;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
 }
 
 .tagline {
@@ -164,6 +181,8 @@ code {
 
 .content {
   flex: 1;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   padding: 24px;
 }
@@ -982,10 +1001,13 @@ input[type="range"]::-moz-range-thumb {
 
 /* --- Stan pusty --- */
 
+/* Wypełnia widok do stopki, więc odstęp pod ramką jest taki sam jak nad nią */
 .empty {
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 12px;
   padding: 72px 24px;
   background: var(--paper);

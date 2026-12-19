@@ -40,6 +40,23 @@ TRANSPARENT = "00000000"
 
 FONT = "Helvetica Neue, Helvetica, Arial, sans-serif"
 
+# Napis "stemsep." czcionką Pixelify Sans 600 (jak logo w aplikacji) jako kształt, bo obrazek
+# na stronie Cognito nie może wczytać czcionki; 1000 jednostek = 1em, linia bazowa na y=0
+WORDMARK = (
+    "M0 11V-113H356V-163H89V-251H0V-374H89V-461H475V-337H118V-288H385V-200H475V-75H385V11Z"
+    "M774 11V-75H686V-337H597V-461H686V-636H804V-461H1072V-337H804V-113H1043V-200H1162V-75"
+    "H1072V11Z"
+    "M1343 11V-75H1254V-374H1343V-461H1639V-374H1729V-251H1610V-337H1372V-288H1551V-163H1372"
+    "V-113H1610V-201H1729V-76H1639V11Z"
+    "M1851 11V-461H2148V-374H2207V-461H2416V-374H2504V11H2387V-337H2236V11H2118V-337H1969V11Z"
+    "M2606 11V-113H2962V-163H2695V-251H2606V-374H2695V-461H3081V-337H2724V-288H2991V-200H3081"
+    "V-75H2991V11Z"
+    "M3272 11V-75H3183V-374H3272V-461H3568V-374H3658V-251H3539V-337H3301V-288H3480V-163H3301"
+    "V-113H3539V-201H3658V-76H3568V11Z"
+    "M3780 181V-374H3869V-461H4165V-374H4255V-75H4165V11H3898V181ZM3898 -113H4136V-337H3898Z"
+    "M4377 0V-125H4495V0Z"
+)
+
 
 def form_background() -> bytes:
     """Duża fala, a pod nią napis, na górze formularza logowania.
@@ -56,8 +73,8 @@ def form_background() -> bytes:
         f'<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">'
         f'<svg y="12" width="100%" height="92" viewBox="0 0 160 92">'
         f'<g transform="translate({80 - width * scale / 2:.2f} 0) scale({scale:.5f})">{paths}</g>'
-        f'<text x="80" y="85.5" text-anchor="middle" font-family="{FONT}" font-size="24" '
-        f'font-weight="700" letter-spacing="-0.72">stemsep.</text></svg></svg>'
+        f'<path transform="translate(20.67 85.5) scale(0.0264)" fill="#7665b1" d="{WORDMARK}"/>'
+        f"</svg></svg>"
     ).encode()
 
 
@@ -66,6 +83,23 @@ FORM_LOGO_SPACER = (
     b'<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60" viewBox="0 0 60 60">'
     b'<rect width="60" height="60" fill="none"/></svg>'
 )
+
+
+def page_background() -> bytes:
+    """Ukośne paski tła, ten sam gradient co w index.css (okres 6 px pod kątem 45 stopni).
+
+    SVG nie ma własnych wymiarów, więc wypełnia stronę bez skalowania pasków.
+    """
+    period = 6 / 2**0.5
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">'
+        f'<linearGradient id="stripes" gradientUnits="userSpaceOnUse" spreadMethod="repeat" '
+        f'x1="0" y1="0" x2="{period:.4f}" y2="{period:.4f}">'
+        f'<stop offset="0" stop-color="#d9d9d9"/><stop offset="0.5833" stop-color="#d9d9d9"/>'
+        f'<stop offset="0.6667" stop-color="#cccccc"/><stop offset="0.9167" stop-color="#cccccc"/>'
+        f'<stop offset="1" stop-color="#d9d9d9"/></linearGradient>'
+        f'<rect width="100%" height="100%" fill="url(#stripes)"/></svg>'
+    ).encode()
 
 
 def footer() -> bytes:
@@ -172,7 +206,7 @@ SETTINGS = {
                 "position": "TOP",
             },
         },
-        "pageBackground": {"image": {"enabled": False}, "lightMode": {"color": CHASSIS}},
+        "pageBackground": {"image": {"enabled": True}, "lightMode": {"color": CHASSIS}},
         "pageFooter": {
             "backgroundImage": {"enabled": True},
             "lightMode": {"background": {"color": TRANSPARENT}, "borderColor": TRANSPARENT},
@@ -215,6 +249,7 @@ def main() -> None:
         "Assets": [
             asset("FORM_LOGO", FORM_LOGO_SPACER),
             asset("FORM_BACKGROUND", form_background()),
+            asset("PAGE_BACKGROUND", page_background()),
             asset("PAGE_FOOTER_BACKGROUND", footer()),
             asset("FAVICON_SVG", (PUBLIC_DIR / "favicon.svg").read_bytes()),
         ],
