@@ -64,7 +64,7 @@ def test_get_separator_picks_spleeter_by_name():
     assert isinstance(separator, SpleeterSeparator)
     assert separator.name == "spleeter-2stems"
     assert separator.device == "cpu"
-    assert separator.stem_names == ["vocals", "accompaniment"]
+    assert separator.stem_names == ["vocals", "other"]
 
 
 def test_spleeter_rejects_unknown_variant():
@@ -95,6 +95,7 @@ def test_spleeter_handles_mono_array_and_resampling():
 
     mono_22k = np.zeros(22050 * 2, dtype="float32")  # cisza, mono, inne próbkowanie
     result = SpleeterSeparator("2stems").separate_waveform(mono_22k, 22050)
+    assert set(result.stems) == {"vocals", "other"}  # Spleeter zwraca "accompaniment"
     assert result.sample_rate == 44100
     for audio in result.stems.values():
         assert audio.shape[0] == 2

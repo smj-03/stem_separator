@@ -10,7 +10,6 @@ const STEM_COLORS: Record<string, string> = {
   guitar: "#e8945a",
   piano: "#8b7cc4",
   other: "#e8c547",
-  accompaniment: "#e8c547", // Spleeter 2 stems: wszystko poza wokalem, więc kolor jak other
 };
 
 const STEM_ORDER = ["vocals", "drums", "bass", "guitar", "piano", "other"];

@@ -24,10 +24,14 @@ WORKER = WORKER_DIR / "worker.py"
 MODEL_CACHE = Path.home() / ".cache" / "spleeter"
 
 STEMS = {
-    "2stems": ["vocals", "accompaniment"],
+    "2stems": ["vocals", "other"],
     "4stems": ["vocals", "drums", "bass", "other"],
     "5stems": ["vocals", "drums", "bass", "piano", "other"],
 }
+
+# W wariancie 2stems Spleeter nazywa resztę miksu "accompaniment"; używamy nazwy "other" jak
+# w innych modelach. Uwaga: to "other" zawiera też bas i perkusję, inaczej niż przy 4 stemach.
+STEM_RENAMES = {"accompaniment": "other"}
 
 
 class SpleeterSeparatorError(RuntimeError):
@@ -107,5 +111,8 @@ class SpleeterSeparator(BaseSeparator):
 
     def _read_output(self, out_dir: Path) -> SeparationResult:
         meta = json.loads((out_dir / "meta.json").read_text())
-        stems = {name: np.load(out_dir / f"{name}.npy") for name in meta["stems"]}
+        stems = {
+            STEM_RENAMES.get(name, name): np.load(out_dir / f"{name}.npy")
+            for name in meta["stems"]
+        }
         return SeparationResult(stems=stems, sample_rate=meta["sample_rate"])

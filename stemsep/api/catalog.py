@@ -66,8 +66,8 @@ MODELS = [
         id="spleeter-2stems",
         family="Spleeter",
         label="Spleeter 2 stems",
-        description="Deezer's spectrogram U-Net (2019). Vocals and accompaniment only.",
-        stems=["vocals", "accompaniment"],
+        description="Deezer's spectrogram U-Net (2019). Vocals and everything else.",
+        stems=["vocals", "other"],
     ),
     ModelInfo(
         id="spleeter-4stems",
