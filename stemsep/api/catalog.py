@@ -49,6 +49,20 @@ MODELS = [
         stems=FOUR_STEMS,
     ),
     ModelInfo(
+        id="mdx-a",
+        family="MDX-Net",
+        label="MDX-Net A (KUIELab)",
+        description="KUIELab TFC-TDF U-Net (MDX 2021 Leaderboard A), trained on MUSDB18-HQ.",
+        stems=FOUR_STEMS,
+    ),
+    ModelInfo(
+        id="mdx-b",
+        family="MDX-Net",
+        label="MDX-Net B (KUIELab)",
+        description="KUIELab TFC-TDF U-Net (MDX 2021 Leaderboard B), trained with extra data.",
+        stems=FOUR_STEMS,
+    ),
+    ModelInfo(
         id="umxhq",
         family="Open-Unmix",
         label="Open-Unmix HQ",

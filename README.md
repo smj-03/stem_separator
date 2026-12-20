@@ -1,11 +1,11 @@
 # stem_separator
 
-Music source separation toolkit supporting Demucs, Open-Unmix, and Spleeter via both a CLI
+Music source separation toolkit supporting Demucs, MDX-Net (KUIELab), Open-Unmix, and Spleeter via both a CLI
 (`stemsep separate`) and an AWS-backed FastAPI + React web app with a synchronized Web Audio mixer.
 
 ## Web app
 
-Log in, upload a song, pick a model (Demucs, Open-Unmix or Spleeter), and listen to the stems in a
+Log in, upload a song, pick a model (Demucs, MDX-Net, Open-Unmix or Spleeter), and listen to the stems in a
 synchronized mixer with mute, solo and volume per stem. You can download each stem as a WAV or all
 of them as a ZIP. Each user sees only their own songs and stems.
 
@@ -87,6 +87,7 @@ and only shows the logged-in user's jobs:
 │   │   ├── audio.py             <- Shared ffmpeg audio decoder
 │   │   ├── device.py            <- Default PyTorch device selection
 │   │   ├── demucs.py            <- Demucs adapter
+│   │   ├── mdx.py               <- KUIELab MDX-Net adapter (ONNX Runtime)
 │   │   ├── openunmix.py         <- Open-Unmix adapter (with chunked overlap-add)
 │   │   └── spleeter.py          <- Subprocess adapter for the Spleeter worker
 │   └── api                      <- Web backend (FastAPI + AWS)
