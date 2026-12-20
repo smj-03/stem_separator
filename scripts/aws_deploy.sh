@@ -31,7 +31,7 @@ command -v ffmpeg >/dev/null || { sudo apt-get update -q && sudo apt-get install
 [ -x ~/.local/bin/uv ] || curl -LsSf https://astral.sh/uv/install.sh | sh
 cd ~/stemsep && ~/.local/bin/uv sync --no-dev
 # Osobne środowisko Spleetera (TensorFlow), żeby nie instalowało się dopiero przy pierwszym zadaniu
-~/.local/bin/uv sync --project backends/spleeter
+~/.local/bin/uv sync --project workers/spleeter
 
 sudo install -m 600 /dev/stdin /etc/stemsep.env <<ENV
 AWS_DEFAULT_REGION=$AWS_DEFAULT_REGION

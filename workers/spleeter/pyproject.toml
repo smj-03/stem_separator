@@ -1,9 +1,9 @@
 # Osobne środowisko dla Spleetera.
 # Spleeter wymaga starego TensorFlow (tf.estimator usunięto w TF 2.16) i typer<0.4,
 # więc nie da się go zainstalować obok PyTorcha i reszty projektu.
-# Główny projekt uruchamia worker.py jako podproces: `uv run --project backends/spleeter`.
+# Główny projekt uruchamia worker.py jako podproces: `uv run --project workers/spleeter`.
 [project]
-name = "stemsep-spleeter-backend"
+name = "stemsep-spleeter-worker"
 version = "0.0.1"
 requires-python = "~=3.10.0"
 dependencies = [

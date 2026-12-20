@@ -1,7 +1,7 @@
 """Backend Spleetera uruchamiany jako podproces w osobnym środowisku.
 
 Spleeter wymaga starego TensorFlow, który nie może współistnieć z PyTorchem w jednym
-środowisku, dlatego separacja odbywa się w backends/spleeter/worker.py, a wyniki
+środowisku, dlatego separacja odbywa się w workers/spleeter/worker.py, a wyniki
 wracają przez pliki .npy w katalogu tymczasowym.
 """
 
@@ -18,8 +18,8 @@ import soundfile as sf
 from stemsep.separation.base import BaseSeparator, ProgressCallback, SeparationResult
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-BACKEND_DIR = PROJECT_ROOT / "backends" / "spleeter"
-WORKER = BACKEND_DIR / "worker.py"
+WORKER_DIR = PROJECT_ROOT / "workers" / "spleeter"
+WORKER = WORKER_DIR / "worker.py"
 # Wagi trzymamy w cache użytkownika, a nie w repozytorium (podobnie jak Demucs)
 MODEL_CACHE = Path.home() / ".cache" / "spleeter"
 
@@ -91,7 +91,7 @@ class SpleeterSeparator(BaseSeparator):
             "uv",
             "run",
             "--project",
-            str(BACKEND_DIR),
+            str(WORKER_DIR),
             "python",
             str(WORKER),
             self.variant,

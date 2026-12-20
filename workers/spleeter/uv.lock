@@ -772,7 +772,7 @@ wheels = [
 ]
 
 [[package]]
-name = "stemsep-spleeter-backend"
+name = "stemsep-spleeter-worker"
 version = "0.0.1"
 source = { virtual = "." }
 dependencies = [
