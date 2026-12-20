@@ -1,11 +1,12 @@
 from pathlib import Path
 
 from demucs.apply import apply_model
-from demucs.audio import AudioFile, convert_audio
+from demucs.audio import convert_audio
 from demucs.pretrained import get_model
 import numpy as np
 import torch
 
+from stemsep.separation.audio import load_audio
 from stemsep.separation.base import BaseSeparator, ProgressCallback, SeparationResult
 from stemsep.separation.device import default_device
 
@@ -40,10 +41,8 @@ class DemucsSeparator(BaseSeparator):
     def separate(
         self, input_path: Path, on_progress: ProgressCallback | None = None
     ) -> SeparationResult:
-        wav = AudioFile(input_path).read(
-            streams=0,
-            samplerate=self.model.samplerate,
-            channels=self.model.audio_channels,
+        wav = torch.from_numpy(
+            load_audio(input_path, self.model.samplerate, self.model.audio_channels)
         )
         return self._separate_tensor(wav, on_progress)
 
@@ -92,7 +91,7 @@ def _progress_callback(on_progress: ProgressCallback | None, length: int, shifts
         # Modele z "worka" (np. 4 w htdemucs_ft) i przesunięcia (shifts) liczą się po kolei,
         # a każde przejście idzie segmentami po utworze. segment_offset to początek segmentu,
         # więc wynik jest lekko zaniżony; 1.0 oznacza dopiero koniec całej separacji.
-        segment = min(info["segment_offset"] / length, 1.0)
+        segment = min(info["segment_offset"] / max(length, 1), 1.0)
         done = (info["model_idx_in_bag"] + (info["shift_idx"] + segment) / passes) / info["models"]
         on_progress(min(done, 1.0))
 

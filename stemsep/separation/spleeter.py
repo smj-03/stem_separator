@@ -34,6 +34,10 @@ STEMS = {
 STEM_RENAMES = {"accompaniment": "other"}
 
 
+# Domyślny limit czasu podprocesu Spleetera (chroni workera przed zawieszeniem TensorFlow)
+DEFAULT_TIMEOUT_S = 1800.0
+
+
 class SpleeterSeparatorError(RuntimeError):
     """Błąd zgłaszany, gdy podproces Spleetera zakończy się niepowodzeniem."""
 
@@ -44,11 +48,12 @@ class SpleeterSeparator(BaseSeparator):
     # Spleeter działa tu zawsze na CPU w osobnym procesie
     device = "cpu"
 
-    def __init__(self, variant: str = "4stems"):
+    def __init__(self, variant: str = "4stems", timeout_s: float = DEFAULT_TIMEOUT_S):
         if variant not in STEMS:
             raise ValueError(f"Unknown Spleeter variant {variant!r}, choose from {list(STEMS)}")
         self.variant = variant
         self.name = f"spleeter-{variant}"
+        self.timeout_s = timeout_s
 
     @property
     def stem_names(self) -> list[str]:
@@ -81,6 +86,8 @@ class SpleeterSeparator(BaseSeparator):
     def _run_worker(self, input_path: Path, out_dir: Path) -> None:
         if shutil.which("uv") is None:
             raise SpleeterSeparatorError("uv is required to run the Spleeter backend")
+        if not WORKER.is_file():
+            raise SpleeterSeparatorError(f"Spleeter worker script not found at {WORKER}")
 
         env = os.environ.copy()
         # VIRTUAL_ENV głównego projektu myliłby uv przy wyborze środowiska Spleetera
@@ -94,6 +101,7 @@ class SpleeterSeparator(BaseSeparator):
         cmd = [
             "uv",
             "run",
+            "--frozen",
             "--project",
             str(WORKER_DIR),
             "python",
@@ -103,7 +111,19 @@ class SpleeterSeparator(BaseSeparator):
             str(out_dir),
         ]
         # check=False: kod wyjścia sprawdzamy sami, żeby dołączyć stderr do błędu
-        proc = subprocess.run(cmd, check=False, env=env, capture_output=True, text=True)
+        try:
+            proc = subprocess.run(
+                cmd,
+                check=False,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=self.timeout_s,
+            )
+        except subprocess.TimeoutExpired:
+            raise SpleeterSeparatorError(
+                f"Spleeter worker timed out after {self.timeout_s:.0f}s"
+            ) from None
         if proc.returncode != 0:
             # Ostatnie linie stderr zwykle zawierają właściwą przyczynę błędu
             tail = "\n".join(proc.stderr.strip().splitlines()[-15:])

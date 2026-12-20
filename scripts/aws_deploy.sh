@@ -19,9 +19,12 @@ if [ "$IP" = None ]; then
 fi
 SSH_OPTS="-i $KEY_FILE -o StrictHostKeyChecking=accept-new"
 
-# .venv i dane na serwerze zostają
+# .venv i dane na serwerze zostają; nie wysyłamy lokalnych plików .env, frontendu ani cache IDE
 rsync -az --delete -e "ssh $SSH_OPTS" \
-  --exclude .git --exclude .venv --exclude node_modules --exclude data --exclude '.env.aws*' \
+  --exclude .git --exclude .venv --exclude node_modules --exclude data \
+  --exclude frontend --exclude '.env' --exclude '.env.*' \
+  --exclude .idea --exclude .claude --exclude .DS_Store \
+  --exclude .pytest_cache --exclude .ruff_cache --exclude __pycache__ \
   ./ "ubuntu@$IP:stemsep/"
 
 # Zmienne lokalne ($AWS_DEFAULT_REGION itd.) są wstawiane tutaj, przed wysłaniem skryptu
@@ -57,6 +60,7 @@ EnvironmentFile=/etc/stemsep.env
 Environment=PATH=/home/ubuntu/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/home/ubuntu/stemsep/.venv/bin/stemsep worker
 Restart=always
+RestartSec=5
 
 [Install]
 WantedBy=multi-user.target

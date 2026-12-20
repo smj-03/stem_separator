@@ -15,13 +15,22 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from stemsep.api.auth import ID_COOKIE, SESSION_MAX_AGE_S, CognitoAuth, User, auth_router
+from stemsep.api.auth import (
+    ID_COOKIE,
+    REFRESH_COOKIE,
+    SESSION_MAX_AGE_S,
+    CognitoAuth,
+    User,
+    auth_router,
+)
 from stemsep.api.catalog import DEFAULT_MODEL, MODEL_IDS, MODELS, ModelInfo
 from stemsep.api.cloud import CloudJobManager
-from stemsep.api.jobs import Job, JobBusy, JobNotFound, JobStatus, UploadTooLarge
+from stemsep.api.jobs import Job, JobBase, JobBusy, JobNotFound, JobStatus, UploadTooLarge
 
 # Katalog frontend/dist w repozytorium (pakiet jest instalowany w trybie edytowalnym)
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+# Zapas na nagłówki formularza multipart przy wczesnym sprawdzeniu Content-Length
+MULTIPART_OVERHEAD_BYTES = 64 * 1024
 
 # Formaty dekodowane przez ffmpeg, z którego korzystają wszystkie backendy separacji
 AUDIO_EXTENSIONS = {
@@ -62,19 +71,38 @@ def create_app(
     app = FastAPI(title="stemsep")
     api = APIRouter(prefix="/api")
 
+    max_upload_bytes = max_upload_mb * 1024 * 1024
+
     @app.middleware("http")
     async def authenticate(request: Request, call_next):
         path = request.url.path
         if not path.startswith("/api/") or path.startswith("/api/auth/"):
             return await call_next(request)
         # Weryfikacja może pobrać klucze lub odświeżyć token przez sieć, więc poza pętlą zdarzeń
-        user, new_id_token = await run_in_threadpool(auth.user_from_cookies, request.cookies)
+        user, new_id_token, new_refresh_token = await run_in_threadpool(
+            auth.user_from_cookies, request.cookies
+        )
         if user is None:
             return JSONResponse({"detail": "Not logged in"}, status_code=401)
+        # Odrzucamy oczywiste przekroczenia limitu przed wczytaniem ciała do pliku tymczasowego.
+        # shortcut: żądania chunked bez Content-Length sprawdza dopiero submit() po zapisie na dysk;
+        # przy wystawieniu API poza localhost dodać limit w proxy lub upload prosto do S3 (presigned PUT).
+        if request.method == "POST" and path == "/api/jobs":
+            content_length = request.headers.get("content-length")
+            if (
+                content_length
+                and content_length.isdigit()
+                and int(content_length) > max_upload_bytes + MULTIPART_OVERHEAD_BYTES
+            ):
+                return JSONResponse(
+                    {"detail": f"File is larger than {max_upload_mb} MB"}, status_code=413
+                )
         request.state.user = user
         response = await call_next(request)
         if new_id_token:
             auth.set_cookie(response, ID_COOKIE, new_id_token, SESSION_MAX_AGE_S)
+        if new_refresh_token:
+            auth.set_cookie(response, REFRESH_COOKIE, new_refresh_token, SESSION_MAX_AGE_S)
         return response
 
     def current_user(request: Request) -> User:
@@ -109,7 +137,7 @@ def create_app(
         return MODELS
 
     @api.get("/jobs")
-    def list_jobs(request: Request) -> list[Job]:
+    def list_jobs(request: Request) -> list[JobBase]:
         return jobs.list_jobs(current_user(request).id)
 
     # Endpointy synchroniczne (def): FastAPI uruchamia je w puli wątków,
@@ -119,7 +147,7 @@ def create_app(
         request: Request,
         file: Annotated[UploadFile, File()],
         model: Annotated[str, Form()] = DEFAULT_MODEL,
-    ) -> Job:
+    ) -> JobBase:
         if model not in MODEL_IDS:
             raise HTTPException(422, f"Unknown model {model!r}")
         filename = file.filename or ""
@@ -133,7 +161,7 @@ def create_app(
                 filename,
                 model,
                 file.file,
-                max_bytes=max_upload_mb * 1024 * 1024,
+                max_bytes=max_upload_bytes,
             )
         except UploadTooLarge as exc:
             raise HTTPException(413, str(exc)) from None
@@ -141,11 +169,11 @@ def create_app(
             raise HTTPException(400, str(exc)) from None
 
     @api.get("/jobs/{job_id}")
-    def read_job(request: Request, job_id: str) -> Job:
+    def read_job(request: Request, job_id: str) -> JobBase:
         return get_job(request, job_id)
 
     @api.patch("/jobs/{job_id}")
-    def rename_job(request: Request, job_id: str, body: RenameJob) -> Job:
+    def rename_job(request: Request, job_id: str, body: RenameJob) -> JobBase:
         try:
             return jobs.rename(current_user(request).id, job_id, body.name)
         except JobNotFound:
@@ -175,16 +203,13 @@ def create_app(
         # Nazwa stemu musi pochodzić z listy zadania, więc nie da się wyjść poza jego katalog
         if stem not in job.stems:
             raise HTTPException(404, "Stem not found")
-        filename = f"{Path(job.filename).stem} - {stem}.wav"
         # inline: przeglądarka może odtwarzać plik; attachment: od razu go zapisuje
-        url = jobs.download_url(jobs.store.stem_key(job, stem), filename, download)
-        return RedirectResponse(url)
+        return RedirectResponse(jobs.stem_download_url(job, stem, download))
 
     @api.get("/jobs/{job_id}/stems.zip")
     def download_zip(request: Request, job_id: str) -> Response:
         job = get_done_job(request, job_id)
-        filename = f"{Path(job.filename).stem} - stems ({job.model}).zip"
-        return RedirectResponse(jobs.download_url(jobs.store.zip_key(job), filename, True))
+        return RedirectResponse(jobs.zip_download_url(job))
 
     app.include_router(auth_router(auth))
     app.include_router(api)

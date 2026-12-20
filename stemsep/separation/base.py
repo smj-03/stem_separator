@@ -58,5 +58,5 @@ class BaseSeparator(ABC):
         """Separuje plik audio (dowolny format obsługiwany przez ffmpeg).
 
         on_progress jest wywoływane w trakcie separacji, o ile model potrafi raportować postęp
-        (Demucs tak; Open-Unmix liczy cały utwór naraz, a Spleeter działa w podprocesie, więc nie).
+        (Demucs i długie utwory w Open-Unmix tak; Spleeter działa w podprocesie, więc nie).
         """

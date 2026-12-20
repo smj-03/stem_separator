@@ -6,7 +6,8 @@
 //
 // Graf: AudioBufferSourceNode (jeden na stem) -> GainNode stemu -> GainNode master -> wyjście
 
-import { readCachedStem, storeStem } from "./stemCache";
+import { redirectToLogin } from "../api.ts";
+import { readCachedStem, storeStem } from "./stemCache.ts";
 
 export interface StemTrack {
   name: string;
@@ -22,19 +23,22 @@ const GAIN_SMOOTHING_S = 0.015;
 
 export class MixerEngine {
   readonly duration: number;
+  readonly tracks: StemTrack[];
+  private readonly ctx: AudioContext;
   private master: GainNode;
   private gains: GainNode[];
   private sources: AudioBufferSourceNode[] = [];
   private startTime = 0; // czas zegara AudioContext, w którym zagrała pozycja startOffset
   private startOffset = 0;
   private playing = false;
+  private disposed = false;
+  private playToken = 0;
   onEnded: (() => void) | null = null;
 
-  constructor(
-    private readonly ctx: AudioContext,
-    readonly tracks: StemTrack[],
-  ) {
-    this.duration = Math.max(...tracks.map((t) => t.buffer.duration));
+  constructor(ctx: AudioContext, tracks: StemTrack[]) {
+    this.ctx = ctx;
+    this.tracks = tracks;
+    this.duration = tracks.length ? Math.max(...tracks.map((t) => t.buffer.duration)) : 0;
     this.master = ctx.createGain();
     this.master.connect(ctx.destination);
     this.gains = tracks.map(() => {
@@ -54,21 +58,28 @@ export class MixerEngine {
     return Math.min(Math.max(t, 0), this.duration);
   }
 
-  play(): void {
-    if (this.playing) return;
-    // Kontekst utworzony przed kliknięciem użytkownika startuje wstrzymany (polityka autoplay)
-    void this.ctx.resume();
+  async play(): Promise<void> {
+    if (this.playing || this.disposed || !this.tracks.length) return;
+    const token = ++this.playToken;
+    // Kontekst utworzony przed kliknięciem użytkownika startuje wstrzymany (polityka autoplay);
+    // czekamy na wznowienie zegara, żeby pierwsze milisekundy nie zostały ucięte.
+    if (this.ctx.state === "suspended") {
+      await this.ctx.resume();
+    }
+    if (this.disposed || this.playing || token !== this.playToken) return;
     if (this.startOffset >= this.duration - 0.01) this.startOffset = 0;
     this.startSources();
   }
 
   pause(): void {
+    this.playToken++;
     if (!this.playing) return;
     this.startOffset = this.position;
     this.stopSources();
   }
 
   seek(seconds: number): void {
+    this.playToken++;
     const wasPlaying = this.playing;
     if (wasPlaying) this.stopSources();
     this.startOffset = Math.min(Math.max(seconds, 0), this.duration);
@@ -84,12 +95,15 @@ export class MixerEngine {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.playToken++;
     this.stopSources();
     this.onEnded = null;
     void this.ctx.close();
   }
 
   private startSources(): void {
+    if (!this.tracks.length) return;
     const when = this.ctx.currentTime + START_DELAY_S;
     this.sources = this.tracks.map((track, i) => {
       const source = this.ctx.createBufferSource();
@@ -149,13 +163,25 @@ export async function loadMixer(
         total: progress.reduce((sum, p) => sum + p.total, 0),
       });
 
+    // Pobieranie idzie równolegle (płynny pasek postępu), ale dekodujemy po kolei,
+    // żeby nie trzymać naraz kilku wielkich buforów pośrednich w decodeAudioData.
+    let decodeChain: Promise<unknown> = Promise.resolve();
+    const decodeSerially = (data: ArrayBuffer) => {
+      const task = decodeChain.then(() => {
+        signal.throwIfAborted();
+        return ctx.decodeAudioData(data);
+      });
+      decodeChain = task.catch(() => {});
+      return task;
+    };
+
     const buffers = await Promise.all(
       stems.map(async (stem, i) => {
         const data = await loadStem(jobId, stem.url, signal, (loaded, total) => {
           progress[i] = { loaded, total };
           report();
         });
-        return ctx.decodeAudioData(data);
+        return decodeSerially(data);
       }),
     );
     signal.throwIfAborted();
@@ -196,7 +222,7 @@ async function loadStem(
     return cached;
   }
   const data = await fetchWithProgress(url, signal, onProgress);
-  storeStem(jobId, url, data);
+  void storeStem(jobId, url, data);
   return data;
 }
 
@@ -206,6 +232,7 @@ async function fetchWithProgress(
   onProgress: (loaded: number, total: number) => void,
 ): Promise<ArrayBuffer> {
   const res = await fetch(url, { signal });
+  if (res.status === 401) redirectToLogin();
   if (!res.ok) throw new Error(`Failed to load ${url} (HTTP ${res.status})`);
   const total = Number(res.headers.get("Content-Length")) || 0;
   if (!res.body) {

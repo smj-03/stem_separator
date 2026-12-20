@@ -22,10 +22,11 @@ import soundfile as sf
 
 from stemsep.api import create_app
 from stemsep.api.auth import ID_COOKIE, REFRESH_COOKIE, STATE_COOKIE, CognitoAuth
-from stemsep.api.cloud import CloudJobManager, JobStore, Worker
-from stemsep.api.jobs import JobStatus
+from stemsep.api.cloud import CloudJobManager, JobStore
+from stemsep.api.jobs import JobNotFound, JobStatus
 from stemsep.separation import BaseSeparator, ProgressCallback, SeparationResult
 from stemsep.separation.spleeter import STEMS as SPLEETER_STEMS
+from stemsep.worker import Worker
 
 SR = 44100
 STEMS = ["drums", "bass", "other", "vocals"]
@@ -170,7 +171,9 @@ def upload(client: TestClient, name: str = "My Song.wav", model: str = "htdemucs
 
 
 def s3_keys() -> list[str]:
-    return [o["Key"] for o in boto3.client("s3").list_objects_v2(Bucket=BUCKET).get("Contents", [])]
+    return [
+        o["Key"] for o in boto3.client("s3").list_objects_v2(Bucket=BUCKET).get("Contents", [])
+    ]
 
 
 def test_job_goes_through_queue_dynamodb_and_s3(queue_url, caplog):
@@ -180,9 +183,11 @@ def test_job_goes_through_queue_dynamodb_and_s3(queue_url, caplog):
 
     job = upload(client).json()
     assert job["status"] == "queued"
+    assert "user_id" not in job
     assert worker.poll(wait_s=0)
     done = client.get(f"/api/jobs/{job['id']}").json()
     assert done["status"] == "done"
+    assert "user_id" not in done
     assert done["stems"] == STEMS
     assert done["progress"] == 1.0
     assert [j["id"] for j in client.get("/api/jobs").json()] == [job["id"]]
@@ -235,7 +240,7 @@ def test_requires_login(queue_url):
         id_token("eve", aud="other-client"),
         id_token("eve", iss="https://evil.example.com"),
         id_token("eve", token_use="access"),
-        jwt.encode({"sub": "eve"}, "hmac-secret", algorithm="HS256"),
+        jwt.encode({"sub": "eve"}, "a-32-byte-hmac-secret-for-hs256!", algorithm="HS256"),
     ]:
         client.cookies.set(ID_COOKIE, token)
         assert client.get("/api/jobs").status_code == 401
@@ -249,7 +254,12 @@ def test_login_flow_sets_session_cookies(queue_url, monkeypatch):
 
     tokens = {"id_token": id_token("alice"), "refresh_token": "refresh"}
     monkeypatch.setattr(CognitoAuth, "_token", lambda self, params: tokens)
-    assert client.get(f"/api/auth/callback?code=c&state=wrong").status_code == 400
+    bad_callback = client.get("/api/auth/callback?code=c&state=wrong")
+    assert bad_callback.status_code == 400
+    assert "text/html" in bad_callback.headers["content-type"]
+    # Zły callback usuwa ciasteczko state, więc zaczynamy nowy przepływ logowania
+    login = client.get("/api/auth/login", follow_redirects=False)
+    state = login.cookies[STATE_COOKIE]
     callback = client.get(f"/api/auth/callback?code=c&state={state}", follow_redirects=False)
     assert callback.status_code == 303
     assert callback.cookies[REFRESH_COOKIE] == "refresh"
@@ -309,7 +319,7 @@ def test_finished_job_can_be_renamed(queue_url):
         "attachment; filename*=UTF-8''Better%20Name%20-%20vocals.wav"
     ]
 
-    for bad in ["", "   ", "a/b", "a\\b", "tab\there", "x" * 201]:
+    for bad in ["", "   ", ".", "..", "...", "a/b", "a\\b", "tab\there", "x" * 201]:
         assert client.patch(f"/api/jobs/{job_id}", json={"name": bad}).status_code == 422
     # Worker zapisuje całe zadanie, więc nazwę w kolejce nadpisałby; zmiana dopiero po separacji
     assert client.patch(f"/api/jobs/{queued_id}", json={"name": "Later"}).status_code == 409
@@ -388,3 +398,187 @@ def test_me_models_and_info(queue_url):
     info = client.get("/api/info").json()
     assert info["default_model"] == "htdemucs"
     assert client.get("/api/jobs/does-not-exist").status_code == 404
+
+
+def test_concurrent_expired_token_refreshes_once(queue_url, monkeypatch):
+    auth = make_auth()
+    jobs = CloudJobManager(JobStore(TABLE, BUCKET), queue_url)
+    app = create_app(jobs, auth, static_dir=None)
+
+    fresh_id = id_token("alice")
+    calls = 0
+    gate = threading.Event()
+
+    def slow_refresh(self, params):
+        nonlocal calls
+        calls += 1
+        gate.wait(2)
+        return {"id_token": fresh_id, "refresh_token": "rotated-refresh"}
+
+    monkeypatch.setattr(CognitoAuth, "_token", slow_refresh)
+    expired = id_token("alice", expires_in=-60)
+    results: list[tuple[int, str | None, str | None]] = []
+
+    def hit():
+        with TestClient(app) as c:
+            c.cookies.set(ID_COOKIE, expired)
+            c.cookies.set(REFRESH_COOKIE, "refresh-1")
+            r = c.get("/api/jobs")
+            results.append(
+                (r.status_code, r.cookies.get(ID_COOKIE), r.cookies.get(REFRESH_COOKIE))
+            )
+
+    threads = [threading.Thread(target=hit) for _ in range(4)]
+    for t in threads:
+        t.start()
+    time.sleep(0.05)
+    gate.set()
+    for t in threads:
+        t.join(5)
+
+    assert calls == 1
+    assert len(results) == 4
+    assert all(
+        code == 200 and tok == fresh_id and ref == "rotated-refresh" for code, tok, ref in results
+    )
+
+
+def test_submit_cleans_up_on_dynamodb_or_sqs_failure(queue_url, monkeypatch):
+    store = JobStore(TABLE, BUCKET)
+    manager = CloudJobManager(store, queue_url)
+
+    # Błąd DynamoDB sprząta wrzucony plik z S3
+    monkeypatch.setattr(
+        store, "put", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("db down"))
+    )
+    with pytest.raises(RuntimeError, match="db down"):
+        manager.submit("alice", "song.wav", "htdemucs", io.BytesIO(wav_bytes()))
+    assert s3_keys() == []
+
+    # Błąd SQS sprząta zarówno wpis w DynamoDB, jak i plik z S3
+    store = JobStore(TABLE, BUCKET)
+    manager = CloudJobManager(store, queue_url)
+    monkeypatch.setattr(
+        manager.sqs, "send_message", lambda **kw: (_ for _ in ()).throw(RuntimeError("sqs down"))
+    )
+    with pytest.raises(RuntimeError, match="sqs down"):
+        manager.submit("alice", "song.wav", "htdemucs", io.BytesIO(wav_bytes()))
+    assert store.list("alice") == []
+    assert s3_keys() == []
+
+
+def test_store_delete_missing_or_invalid_id_raises_not_found(queue_url):
+    store = JobStore(TABLE, BUCKET)
+    with pytest.raises(JobNotFound):
+        store.delete("alice", "0" * 32)
+    with pytest.raises(JobNotFound):
+        store.delete("alice", "../evil")
+
+
+def test_sanitizes_tricky_filenames_and_prevents_zip_slip(queue_url):
+    from stemsep.api.jobs import new_job
+
+    assert new_job("alice", "bad\n\tname.wav", "htdemucs").filename == "badname.wav"
+
+    client = make_client(queue_url)
+    worker = make_worker(queue_url)
+
+    cases = [
+        ("...wav", "audio.wav", "audio"),
+        ("..wav", "audio.wav", "audio"),
+        (r"C:\Users\alice\Track.wav", "Track.wav", "Track"),
+    ]
+    for raw_name, expected_filename, expected_dir in cases:
+        job = upload(client, name=raw_name).json()
+        assert job["filename"] == expected_filename
+        assert worker.poll(wait_s=0)
+        body = boto3.client("s3").get_object(
+            Bucket=BUCKET, Key=f"users/alice/jobs/{job['id']}/stems.zip"
+        )["Body"]
+        with zipfile.ZipFile(io.BytesIO(body.read())) as zf:
+            names = zf.namelist()
+            assert all(not n.startswith(("..", "/", "\\")) for n in names)
+            assert sorted(names) == sorted(f"{expected_dir}/{s}.wav" for s in STEMS)
+
+
+def test_rejects_oversized_content_length_before_reading(queue_url):
+    client = make_client(queue_url, max_upload_mb=1)
+    response = client.post(
+        "/api/jobs",
+        content=b"",
+        headers={"Content-Length": str(5 * 1024 * 1024), "Content-Type": "multipart/form-data"},
+    )
+    assert response.status_code == 413
+
+
+def test_worker_survives_progress_save_error(queue_url, monkeypatch):
+    import stemsep.worker as worker_mod
+
+    monkeypatch.setattr(worker_mod, "PROGRESS_SAVE_INTERVAL_S", 0.0)
+    worker = make_worker(queue_url)
+    client = make_client(queue_url)
+    job_id = upload(client).json()["id"]
+
+    real_put = worker.store.put
+    failed_once = False
+
+    def flaky_put(job, *args, **kwargs):
+        nonlocal failed_once
+        if job.status == JobStatus.RUNNING and job.progress and not failed_once:
+            failed_once = True
+            raise RuntimeError("transient dynamodb error")
+        return real_put(job, *args, **kwargs)
+
+    monkeypatch.setattr(worker.store, "put", flaky_put)
+    assert worker.poll(wait_s=0)
+    assert failed_once
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"
+
+
+def test_worker_extends_visibility_during_long_job(queue_url, monkeypatch):
+    gate = threading.Event()
+    worker = Worker(
+        JobStore(TABLE, BUCKET),
+        queue_url,
+        FakeFactory(gate=gate),
+        "cpu",
+        visibility_timeout_s=120,
+        visibility_extend_interval_s=0.05,
+    )
+    extended: list[int] = []
+    real_change = worker.sqs.change_message_visibility
+
+    def spy_change(**kwargs):
+        extended.append(kwargs["VisibilityTimeout"])
+        return real_change(**kwargs)
+
+    monkeypatch.setattr(worker.sqs, "change_message_visibility", spy_change)
+    client = make_client(queue_url)
+    upload(client)
+
+    thread = threading.Thread(target=worker.poll, kwargs={"wait_s": 0})
+    thread.start()
+    deadline = time.monotonic() + 5
+    while not extended:
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+    gate.set()
+    thread.join(5)
+    assert extended[0] == 120
+
+
+def test_worker_run_retries_after_poll_error(queue_url, monkeypatch):
+    worker = make_worker(queue_url)
+    attempts = 0
+
+    def flaky_poll():
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("sqs unreachable")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(worker, "poll", flaky_poll)
+    with pytest.raises(KeyboardInterrupt):
+        worker.run(backoff_s=0.0)
+    assert attempts == 2

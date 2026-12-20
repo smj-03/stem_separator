@@ -40,22 +40,15 @@ format:
 
 
 
-## Run tests
+## Run Python tests
 .PHONY: test
 test:
 	uv run pytest tests
-## Download Data from storage system
-.PHONY: sync_data_down
-sync_data_down:
-	aws s3 sync s3://stem_separator/data/ \
-		data/  --profile stem_separator
-	
 
-## Upload Data to storage system
-.PHONY: sync_data_up
-sync_data_up:
-	aws s3 sync data/ \
-		s3://stem_separator/data  --profile stem_separator
+## Run frontend tests and typecheck
+.PHONY: frontend_test
+frontend_test:
+	cd frontend && npm test && npm run typecheck
 	
 
 

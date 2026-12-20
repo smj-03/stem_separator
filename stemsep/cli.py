@@ -51,7 +51,7 @@ def separate(
     out: Annotated[Path, typer.Option(help="Output root directory.")] = Path("data/processed"),
 ) -> None:
     """Separuje utwór na stemy i zapisuje je jako pliki WAV."""
-    separator = get_separator(model, device=device)
+    separator = get_separator(model, device=device, progress=True)
 
     # Mierzymy sam czas separacji (bez ładowania modelu) - przyda się do porównań.
     # Uwaga: dla Spleetera czas obejmuje też start podprocesu i ładowanie TensorFlow.
@@ -131,7 +131,8 @@ def worker(
     _require(bucket=bucket, queue_url=queue_url, table=table)
     import logging
 
-    from stemsep.api.cloud import JobStore, Worker
+    from stemsep.api.cloud import JobStore
+    from stemsep.worker import Worker
 
     logging.basicConfig(level=logging.INFO)
     typer.echo(f"Waiting for jobs on {queue_url}")

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react";
 
 import { api, isActive, type Job } from "./api";
 
@@ -8,20 +8,42 @@ const IDLE_POLL_MS = 5000;
 const ERROR_POLL_MS = 3000;
 
 export function useJobs() {
-  const [jobs, setJobs] = useState<Job[] | null>(null);
+  const [jobs, setJobsState] = useState<Job[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [generation, setGeneration] = useState(0);
+  const snapshot = useRef<string | null>(null);
+
+  const setJobs = useCallback((next: SetStateAction<Job[] | null>) => {
+    setJobsState((prev) => {
+      const value = typeof next === "function" ? next(prev) : next;
+      snapshot.current = value === null ? null : JSON.stringify(value);
+      return value;
+    });
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     let timer: number | undefined;
 
+    const schedule = (delay: number) => {
+      window.clearTimeout(timer);
+      if (!cancelled && document.visibilityState !== "hidden") {
+        timer = window.setTimeout(load, delay);
+      }
+    };
+
     const load = async () => {
+      if (cancelled || document.visibilityState === "hidden") return;
       let delay = IDLE_POLL_MS;
       try {
         const data = await api.jobs();
         if (cancelled) return;
-        setJobs(data);
+        const serialized = JSON.stringify(data);
+        // Unikamy zbędnego przerysowania całego drzewa, gdy stan zadań się nie zmienił
+        if (serialized !== snapshot.current) {
+          snapshot.current = serialized;
+          setJobsState(data);
+        }
         setError(null);
         if (data.some(isActive)) delay = ACTIVE_POLL_MS;
       } catch (e) {
@@ -29,13 +51,23 @@ export function useJobs() {
         setError(e instanceof Error ? e.message : String(e));
         delay = ERROR_POLL_MS;
       }
-      timer = window.setTimeout(load, delay);
+      schedule(delay);
     };
 
-    load();
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        window.clearTimeout(timer);
+      } else {
+        void load();
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    void load();
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [generation]);
 
@@ -54,7 +86,12 @@ export function useSelectedJobId(): [string | null, (id: string | null) => void]
   useEffect(() => {
     const onChange = () => setId(parseHash());
     window.addEventListener("hashchange", onChange);
-    return () => window.removeEventListener("hashchange", onChange);
+    // history.pushState (przy czyszczeniu hasha) wymaga także popstate dla przycisków Wstecz/Dalej
+    window.addEventListener("popstate", onChange);
+    return () => {
+      window.removeEventListener("hashchange", onChange);
+      window.removeEventListener("popstate", onChange);
+    };
   }, []);
 
   const select = useCallback((next: string | null) => {

@@ -1,8 +1,12 @@
+import json
+import subprocess
+
 import numpy as np
 import pytest
 import soundfile as sf
 
 from stemsep.separation import SeparationResult
+from stemsep.separation.audio import load_audio
 
 SR = 44100
 
@@ -22,6 +26,133 @@ def test_result_save_roundtrips_float_audio(tmp_path):
     data, sr = sf.read(paths["vocals"], always_2d=True)
     assert sr == SR
     np.testing.assert_allclose(data.T, stem)
+
+
+def test_load_audio_decodes_stereo_mono_and_resamples(tmp_path, short_wav):
+    stereo = load_audio(short_wav, SR, channels=2)
+    assert stereo.shape == (2, SR * 3)
+    assert stereo.dtype == np.float32
+    assert stereo.flags.writeable
+
+    mono_path = tmp_path / "mono_22k.wav"
+    sf.write(mono_path, np.full((22050, 1), 0.25, dtype="float32"), 22050)
+    decoded = load_audio(mono_path, SR, channels=2)
+    assert decoded.shape[0] == 2
+    assert abs(decoded.shape[1] - SR) <= 16
+    np.testing.assert_allclose(decoded[0], decoded[1], atol=1e-5)
+
+    with pytest.raises(RuntimeError, match="ffmpeg failed"):
+        load_audio(tmp_path / "missing.wav", SR)
+
+
+def test_demucs_progress_callback_tracks_bag_shifts_and_empty_length():
+    from stemsep.separation.demucs import _progress_callback
+
+    assert _progress_callback(None, 1000, 1) is None
+
+    seen: list[float] = []
+    cb = _progress_callback(seen.append, length=1000, shifts=2)
+    # Zdarzenia start są ignorowane
+    cb(
+        {
+            "state": "start",
+            "model_idx_in_bag": 0,
+            "shift_idx": 0,
+            "segment_offset": 500,
+            "models": 2,
+        }
+    )
+    assert seen == []
+
+    cb({"state": "end", "model_idx_in_bag": 0, "shift_idx": 0, "segment_offset": 500, "models": 2})
+    cb(
+        {
+            "state": "end",
+            "model_idx_in_bag": 1,
+            "shift_idx": 1,
+            "segment_offset": 1000,
+            "models": 2,
+        }
+    )
+    assert seen == pytest.approx([0.125, 1.0])
+
+    # Pusta długość nie może dzielić przez zero
+    zero_seen: list[float] = []
+    zero_cb = _progress_callback(zero_seen.append, length=0, shifts=0)
+    zero_cb(
+        {"state": "end", "model_idx_in_bag": 0, "shift_idx": 0, "segment_offset": 0, "models": 1}
+    )
+    assert zero_seen == [0.0]
+
+
+def test_openunmix_chunked_reconstructs_seamlessly_and_reports_progress():
+    import torch
+
+    from stemsep.separation.openunmix import _separate_chunked
+
+    # Sztuczny model: 2 stemy = 0.25x i 0.75x wejścia, pozwala sprawdzić składanie zakładek
+    def fake_model(chunk: torch.Tensor) -> torch.Tensor:
+        return torch.stack([chunk * 0.25, chunk * 0.75], dim=1)
+
+    audio = torch.linspace(-0.5, 0.5, 250).repeat(1, 2, 1)
+    progress: list[float] = []
+    out = _separate_chunked(
+        fake_model, audio, "cpu", segment=100, overlap=20, on_progress=progress.append
+    )
+    assert out.shape == (1, 2, 2, 250)
+    torch.testing.assert_close(out[:, 0], audio * 0.25, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(out[:, 1], audio * 0.75, atol=1e-5, rtol=1e-5)
+    assert progress == sorted(progress)
+    assert progress[-1] == 1.0
+
+
+def test_get_separator_defaults_demucs_progress_false(monkeypatch):
+    from stemsep.separation import get_separator
+    import stemsep.separation.demucs as demucs_mod
+
+    captured: dict = {}
+
+    class StubDemucs:
+        def __init__(self, model, device=None, progress=False):
+            captured.update(model=model, device=device, progress=progress)
+
+    monkeypatch.setattr(demucs_mod, "DemucsSeparator", StubDemucs)
+    get_separator("htdemucs", device="cpu")
+    assert captured == {"model": "htdemucs", "device": "cpu", "progress": False}
+
+    get_separator("htdemucs", device="cpu", progress=True)
+    assert captured["progress"] is True
+
+
+def test_spleeter_error_paths_and_output_renaming(tmp_path, monkeypatch):
+    from stemsep.separation.spleeter import SpleeterSeparator, SpleeterSeparatorError
+
+    sep = SpleeterSeparator("2stems", timeout_s=1.0)
+    # _read_output zamienia accompaniment -> other
+    np.save(tmp_path / "vocals.npy", np.ones((2, 10), dtype=np.float32))
+    np.save(tmp_path / "accompaniment.npy", np.zeros((2, 10), dtype=np.float32))
+    (tmp_path / "meta.json").write_text(
+        json.dumps({"sample_rate": 44100, "stems": ["vocals", "accompaniment"]})
+    )
+    res = sep._read_output(tmp_path)
+    assert set(res.stems) == {"vocals", "other"}
+
+    # Timeout podprocesu daje SpleeterSeparatorError
+    def raise_timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd=args[0], timeout=1.0)
+
+    monkeypatch.setattr(subprocess, "run", raise_timeout)
+    with pytest.raises(SpleeterSeparatorError, match="timed out"):
+        sep._run_worker(tmp_path / "in.wav", tmp_path)
+
+    # Niezerowy kod wyjścia dołącza końcówkę stderr
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(a[0], 1, "", "line1\nboom"),
+    )
+    with pytest.raises(SpleeterSeparatorError, match="boom"):
+        sep._run_worker(tmp_path / "in.wav", tmp_path)
 
 
 # --- Poniższe testy ładują prawdziwe wagi Demucsa (pobierane raz, ~80 MB) ---

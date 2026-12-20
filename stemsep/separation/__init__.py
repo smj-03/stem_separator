@@ -6,7 +6,9 @@ __all__ = ["BaseSeparator", "ProgressCallback", "SeparationResult", "get_separat
 OPENUNMIX_MODELS = ("umxhq", "umx", "umxl")
 
 
-def get_separator(model: str, device: str | None = None) -> BaseSeparator:
+def get_separator(
+    model: str, device: str | None = None, *, progress: bool = False
+) -> BaseSeparator:
     """Tworzy separator na podstawie nazwy modelu.
 
     - "spleeter-<wariant>" (np. spleeter-4stems) uruchamia Spleetera,
@@ -29,4 +31,4 @@ def get_separator(model: str, device: str | None = None) -> BaseSeparator:
 
     from stemsep.separation.demucs import DemucsSeparator
 
-    return DemucsSeparator(model, device=device, progress=True)
+    return DemucsSeparator(model, device=device, progress=progress)

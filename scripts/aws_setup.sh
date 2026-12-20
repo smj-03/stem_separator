@@ -21,6 +21,7 @@ PREFIX=stemsep${STAGE:+-$STAGE}
 ENV_FILE=.env.aws${STAGE:+.$STAGE}
 BUCKET=${STEMSEP_BUCKET:-$PREFIX-$ACCOUNT-$REGION}
 INSTANCE_TYPE=${INSTANCE_TYPE:-g4dn.xlarge}
+PUBLIC_URL=http://localhost:8000
 KEY_FILE=$HOME/.ssh/stemsep.pem
 MY_IP=$(curl -fsS https://checkip.amazonaws.com)
 
@@ -35,10 +36,18 @@ if ! aws s3api head-bucket --bucket "$BUCKET" 2>/dev/null; then
       --create-bucket-configuration LocationConstraint="$REGION" >/dev/null
   fi
 fi
-# CORS: mikser pobiera stemy przez fetch() po przekierowaniu z API na S3
-aws s3api put-bucket-cors --bucket "$BUCKET" --cors-configuration '{"CORSRules": [{
-  "AllowedMethods": ["GET"], "AllowedOrigins": ["*"], "AllowedHeaders": ["*"],
-  "ExposeHeaders": ["Content-Length"], "MaxAgeSeconds": 3600}]}'
+# Jawna blokada publicznego dostępu i czyszczenie przerwanych przesyłań wieloczęściowych
+aws s3api put-public-access-block --bucket "$BUCKET" --public-access-block-configuration \
+  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+aws s3api put-bucket-lifecycle-configuration --bucket "$BUCKET" --lifecycle-configuration '{
+  "Rules": [{"ID": "abort-incomplete-multipart", "Status": "Enabled", "Filter": {},
+    "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 1}}]}'
+# CORS: mikser pobiera stemy przez fetch() po przekierowaniu z API na S3 (prod + serwer dev Vite)
+aws s3api put-bucket-cors --bucket "$BUCKET" --cors-configuration "{\"CORSRules\": [{
+  \"AllowedMethods\": [\"GET\"],
+  \"AllowedOrigins\": [\"$PUBLIC_URL\", \"http://localhost:5173\"],
+  \"AllowedHeaders\": [\"*\"],
+  \"ExposeHeaders\": [\"Content-Length\"], \"MaxAgeSeconds\": 3600}]}"
 
 # --- SQS: kolejka zadań. VisibilityTimeout dłuższy niż najdłuższa separacja: dopiero po nim
 # wiadomość wraca do kolejki, gdy worker padnie w trakcie. ---
@@ -57,7 +66,6 @@ fi
 TABLE_ARN=$(aws dynamodb describe-table --table-name "$TABLE" --query Table.TableArn --output text)
 
 # --- Cognito: użytkownicy logujący się e-mailem, strona logowania (hosted UI) i klient aplikacji ---
-PUBLIC_URL=http://localhost:8000
 POOL_ID=$(aws cognito-idp list-user-pools --max-results 60 \
   --query "UserPools[?Name=='$PREFIX'].Id | [0]" --output text)
 if [ "$POOL_ID" = None ]; then
@@ -120,7 +128,7 @@ aws iam put-role-policy --role-name stemsep-ec2 --policy-name stemsep-access --p
      \"Resource\": \"arn:aws:s3:::$BUCKET/*\"},
     {\"Effect\": \"Allow\", \"Action\": \"s3:ListBucket\", \"Resource\": \"arn:aws:s3:::$BUCKET\"},
     {\"Effect\": \"Allow\", \"Action\": [\"sqs:ReceiveMessage\", \"sqs:DeleteMessage\",
-     \"sqs:GetQueueAttributes\"], \"Resource\": \"$QUEUE_ARN\"},
+     \"sqs:ChangeMessageVisibility\", \"sqs:GetQueueAttributes\"], \"Resource\": \"$QUEUE_ARN\"},
     {\"Effect\": \"Allow\", \"Action\": [\"dynamodb:GetItem\", \"dynamodb:PutItem\"],
      \"Resource\": \"$TABLE_ARN\"}]}"
 if ! aws iam get-instance-profile --instance-profile-name stemsep-ec2 >/dev/null 2>&1; then
@@ -146,6 +154,16 @@ if [ "$SG" = None ]; then
   SG=$(aws ec2 create-security-group --group-name stemsep --description "stemsep web app" \
     --vpc-id "$VPC" --query GroupId --output text)
 fi
+# Zastępujemy stare adresy IP dla SSH, żeby nie zostawały w grupie bezpieczeństwa
+OLD_SSH_CIDRS=$(aws ec2 describe-security-groups --group-ids "$SG" \
+  --query 'SecurityGroups[0].IpPermissions[?FromPort==`22` && ToPort==`22`].IpRanges[].CidrIp' \
+  --output text)
+for cidr in $OLD_SSH_CIDRS; do
+  if [ "$cidr" != "$MY_IP/32" ]; then
+    aws ec2 revoke-security-group-ingress --group-id "$SG" --protocol tcp --port 22 \
+      --cidr "$cidr" >/dev/null 2>&1 || true
+  fi
+done
 aws ec2 authorize-security-group-ingress --group-id "$SG" --protocol tcp --port 22 \
   --cidr "$MY_IP/32" >/dev/null 2>&1 || true # reguła już istnieje
 aws ec2 revoke-security-group-ingress --group-id "$SG" --protocol tcp --port 8000 \

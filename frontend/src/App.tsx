@@ -20,13 +20,23 @@ export function App() {
   // ponawiamy tylko, gdy serwer był niedostępny (wtedy jobsError się zmienia)
   useEffect(() => {
     if (info) return;
+    let cancelled = false;
     Promise.all([api.info(), api.models(), api.me()])
       .then(([i, m, me]) => {
+        if (cancelled) return;
         setInfo(i);
         setModels(m);
         setEmail(me.email);
       })
-      .catch(() => {});
+      .catch((e: unknown) => {
+        if (cancelled || jobsError) return;
+        setActionError(
+          `Failed to load app settings: ${e instanceof Error ? e.message : String(e)}`,
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [info, jobsError]);
 
   // Lista jest odpytywana co kilka sekund, więc sprzątamy cache tylko, gdy zmienią się id zadań

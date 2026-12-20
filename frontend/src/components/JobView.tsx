@@ -218,6 +218,7 @@ function RunningView({ job }: { job: Job }) {
 }
 
 function JobMeta({ job, model }: { job: Job; model: ModelInfo | undefined }) {
+  const now = useNow(30_000);
   const items: [string, string][] = [["Model", model?.label ?? job.model]];
   if (job.device) items.push(["Device", job.device.toUpperCase()]);
   if (job.duration_s !== null) items.push(["Length", formatTime(job.duration_s)]);
@@ -226,7 +227,7 @@ function JobMeta({ job, model }: { job: Job; model: ModelInfo | undefined }) {
     // Real-time factor: czas separacji / długość utworu; < 1 oznacza szybciej niż czas rzeczywisty
     items.push(["RTF", (job.separation_s / job.duration_s).toFixed(2)]);
   }
-  items.push(["Added", formatWhen(job.created_at)]);
+  items.push(["Added", formatWhen(job.created_at, now)]);
 
   return (
     <dl className="job-meta">

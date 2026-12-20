@@ -1,7 +1,7 @@
-"""Zadania w chmurze: kolejka w SQS, stan zadań w DynamoDB, pliki w S3.
+"""Stan zadań w DynamoDB, pliki w S3 i kolejkowanie w SQS dla API.
 
 API (CloudJobManager) wysyła przesłany plik do S3, zapisuje zadanie w DynamoDB i wysyła
-jego klucz do SQS. Osobny proces `stemsep worker` (Worker, na instancji EC2) odbiera
+jego klucz do SQS. Osobny proces `stemsep worker` (zob. stemsep.worker) odbiera
 wiadomości, separuje i odsyła stemy do S3.
 
 Tabela DynamoDB ma klucz (user_id, job_id), więc użytkownik może odczytać tylko własne
@@ -18,8 +18,6 @@ import logging
 import os
 from pathlib import Path
 import re
-import tempfile
-import time
 from typing import BinaryIO
 from urllib.parse import quote
 
@@ -33,20 +31,14 @@ from stemsep.api.jobs import (
     JobConflict,
     JobNotFound,
     JobStatus,
-    SeparatorFactory,
     UploadTooLarge,
     new_job,
     renamed_filename,
-    utc_now,
-    write_stems_zip,
 )
-from stemsep.separation import BaseSeparator
 
 log = logging.getLogger(__name__)
 
 PRESIGNED_URL_TTL_S = 3600
-# Postęp zapisujemy w DynamoDB co kilka sekund, a nie przy każdym segmencie utworu
-PROGRESS_SAVE_INTERVAL_S = 2.0
 # Id z adresu URL trafia do klucza S3, więc dopuszczamy tylko format z uuid4().hex
 JOB_ID_RE = re.compile(r"[0-9a-f]{32}")
 
@@ -112,6 +104,8 @@ class JobStore:
             TableName=self.table,
             KeyConditionExpression="user_id = :u",
             ExpressionAttributeValues={":u": {"S": user_id}},
+            # Spójny odczyt: odświeżenie zaraz po dodaniu/usunięciu/zmianie nazwy widzi nowy stan
+            ConsistentRead=True,
         )
         jobs = [Job.model_validate_json(item["data"]["S"]) for p in pages for item in p["Items"]]
         return sorted(jobs, key=lambda j: j.created_at, reverse=True)
@@ -144,18 +138,22 @@ class JobStore:
             raise
 
     def delete(self, user_id: str, job_id: str) -> None:
-        """Usuwa zadanie i jego pliki; zadania w trakcie separacji nie usuwa (JobBusy)."""
+        """Usuwa zadanie i jego pliki; brak zadania daje JobNotFound, a w trakcie - JobBusy."""
+        if not JOB_ID_RE.fullmatch(job_id):
+            raise JobNotFound(job_id)
         try:
             self.db.delete_item(
                 TableName=self.table,
                 Key=_key(user_id, job_id),
-                # Atomowo: worker nie może w tej samej chwili zacząć tego zadania
-                ConditionExpression="#s <> :running",
+                # Atomowo: wpis musi istnieć, a worker nie może w tej chwili zacząć separacji
+                ConditionExpression="attribute_exists(job_id) AND #s <> :running",
                 ExpressionAttributeNames={"#s": "status"},
                 ExpressionAttributeValues={":running": {"S": JobStatus.RUNNING.value}},
             )
         except ClientError as exc:
             if _is_condition_failure(exc):
+                # Warunek nie przechodzi także dla nieistniejącego wpisu (np. równoległe usunięcie)
+                self.get(user_id, job_id)
                 raise JobBusy(job_id) from None
             raise
         pages = self.s3.get_paginator("list_objects_v2").paginate(
@@ -199,10 +197,23 @@ class CloudJobManager:
             raise ValueError("Uploaded file is empty")
 
         job = new_job(user_id, filename, model)
-        self.store.s3.upload_fileobj(data, self.store.bucket, self.store.input_key(job))
-        self.store.put(job)
-        body = json.dumps({"user_id": user_id, "job_id": job.id})
-        self.sqs.send_message(QueueUrl=self.queue_url, MessageBody=body)
+        input_key = self.store.input_key(job)
+        self.store.s3.upload_fileobj(data, self.store.bucket, input_key)
+        try:
+            self.store.put(job)
+        except Exception:
+            self._delete_s3_object_quietly(input_key)
+            raise
+        try:
+            body = json.dumps({"user_id": user_id, "job_id": job.id})
+            self.sqs.send_message(QueueUrl=self.queue_url, MessageBody=body)
+        except Exception:
+            # Sprzątamy wpis i plik, żeby zadanie nie utknęło na zawsze w stanie queued
+            try:
+                self.store.delete(user_id, job.id)
+            except Exception:
+                log.exception("Failed to clean up job %s after SQS error", job.id)
+            raise
         return job
 
     def rename(self, user_id: str, job_id: str, name: str) -> Job:
@@ -219,11 +230,20 @@ class CloudJobManager:
         return job
 
     def delete(self, user_id: str, job_id: str) -> None:
-        self.store.get(user_id, job_id)  # JobNotFound, także dla cudzego zadania
         # Wiadomość zadania w kolejce zostaje, ale worker go nie znajdzie i ją pominie
         self.store.delete(user_id, job_id)
 
-    def download_url(self, key: str, filename: str, attachment: bool) -> str:
+    def stem_download_url(self, job: Job, stem: str, attachment: bool = False) -> str:
+        """Podpisany adres URL do pojedynczego stemu w S3."""
+        filename = f"{Path(job.filename).stem} - {stem}.wav"
+        return self._download_url(self.store.stem_key(job, stem), filename, attachment)
+
+    def zip_download_url(self, job: Job) -> str:
+        """Podpisany adres URL do archiwum ZIP ze wszystkimi stemami."""
+        filename = f"{Path(job.filename).stem} - stems ({job.model}).zip"
+        return self._download_url(self.store.zip_key(job), filename, attachment=True)
+
+    def _download_url(self, key: str, filename: str, attachment: bool) -> str:
         """Podpisany adres URL do pliku w S3, z nazwą pliku dla przeglądarki."""
         disposition = "attachment" if attachment else "inline"
         return self.store.s3.generate_presigned_url(
@@ -237,145 +257,8 @@ class CloudJobManager:
             ExpiresIn=PRESIGNED_URL_TTL_S,
         )
 
-
-class Worker:
-    """Pobiera zadania z SQS i wykonuje je po kolei (jedna separacja naraz na GPU)."""
-
-    def __init__(
-        self,
-        store: JobStore,
-        queue_url: str,
-        separator_factory: SeparatorFactory,
-        device: str | None,
-        sqs=None,
-    ):
-        self.store = store
-        self.queue_url = queue_url
-        self.sqs = sqs or boto3.client("sqs")
-        self.device = device
-        self._factory = separator_factory
-        self._separator: BaseSeparator | None = None
-
-    def run(self) -> None:
-        while True:
-            self.poll()
-
-    def poll(self, wait_s: int = 20) -> bool:
-        """Czeka na jedną wiadomość (long polling) i ją obsługuje; zwraca, czy jakaś była."""
-        response = self.sqs.receive_message(
-            QueueUrl=self.queue_url, MaxNumberOfMessages=1, WaitTimeSeconds=wait_s
-        )
-        messages = response.get("Messages", [])
-        for message in messages:
-            try:
-                ref = json.loads(message["Body"])
-                self.process(ref["user_id"], ref["job_id"])
-            except Exception:
-                log.exception("Worker error for message %s", message["Body"])
-            # Usuwamy także po błędzie: zadanie ma wtedy status failed. Wiadomość wraca
-            # do kolejki tylko, gdy proces padnie w trakcie (po VisibilityTimeout kolejki).
-            self.sqs.delete_message(
-                QueueUrl=self.queue_url, ReceiptHandle=message["ReceiptHandle"]
-            )
-        return bool(messages)
-
-    def process(self, user_id: str, job_id: str) -> None:
+    def _delete_s3_object_quietly(self, key: str) -> None:
         try:
-            job = self.store.get(user_id, job_id)
-        except JobNotFound:
-            return  # usunięte, zanim przyszła jego kolej
-        if job.status == JobStatus.RUNNING:
-            # Wiadomość wróciła, bo poprzedni worker padł w trakcie. Nie ponawiamy,
-            # bo przyczyną mogło być samo zadanie (np. brak pamięci).
-            self._put(
-                job,
-                status=JobStatus.FAILED,
-                stage=None,
-                error="Interrupted: the worker stopped during separation.",
-                finished_at=utc_now(),
-            )
-            return
-        if job.status != JobStatus.QUEUED:
-            return
-
-        try:
-            # Warunek w DynamoDB: zadanie nadal czeka (nie zostało usunięte w międzyczasie)
-            job = self._put(
-                job,
-                only_if_status=JobStatus.QUEUED,
-                status=JobStatus.RUNNING,
-                stage="Loading model",
-                started_at=utc_now(),
-            )
-        except JobConflict:
-            return
-        # %r: nazwa pliku pochodzi od użytkownika i może zawierać np. znaki nowej linii
-        log.info("Job %s started: %r with %s", job_id, job.filename, job.model)
-        try:
-            with tempfile.TemporaryDirectory(prefix="stemsep-") as tmp:
-                self._separate(job, Path(tmp))
-        except Exception as exc:
-            log.exception("Job %s failed", job_id)
-            self._put(
-                job,
-                status=JobStatus.FAILED,
-                stage=None,
-                error=str(exc) or type(exc).__name__,
-                finished_at=utc_now(),
-            )
-
-    def _separate(self, job: Job, tmp: Path) -> None:
-        input_path = tmp / f"input{Path(job.filename).suffix.lower()}"
-        self.store.s3.download_file(self.store.bucket, self.store.input_key(job), str(input_path))
-        separator = self._get_separator(job.model)
-        job = self._put(job, stage="Separating", device=separator.device)
-
-        last_save = time.monotonic()
-
-        def on_progress(progress: float) -> None:
-            nonlocal job, last_save
-            # Postęp tylko rośnie, nawet gdy model raportuje go nierówno
-            job = job.model_copy(update={"progress": max(progress, job.progress or 0.0)})
-            if time.monotonic() - last_save >= PROGRESS_SAVE_INTERVAL_S:
-                last_save = time.monotonic()
-                self.store.put(job, must_exist=True)
-
-        start = time.perf_counter()
-        result = separator.separate(input_path, on_progress=on_progress)
-        elapsed = time.perf_counter() - start
-
-        job = self._put(job, stage="Saving stems")
-        paths = result.save(tmp / "stems")
-        write_stems_zip(tmp / "stems.zip", job, paths)
-        for stem, path in paths.items():
-            self.store.s3.upload_file(str(path), self.store.bucket, self.store.stem_key(job, stem))
-        self.store.s3.upload_file(
-            str(tmp / "stems.zip"), self.store.bucket, self.store.zip_key(job)
-        )
-
-        samples = next(iter(result.stems.values())).shape[-1]
-        self._put(
-            job,
-            status=JobStatus.DONE,
-            stage=None,
-            progress=1.0,
-            finished_at=utc_now(),
-            sample_rate=result.sample_rate,
-            duration_s=samples / result.sample_rate,
-            separation_s=elapsed,
-            stems=list(result.stems),
-        )
-        log.info("Job %s done: separated on %s in %.1fs", job.id, separator.device, elapsed)
-
-    def _get_separator(self, model: str) -> BaseSeparator:
-        if self._separator is None or self._separator.name != model:
-            # Zwalniamy poprzedni model przed załadowaniem nowego, żeby nie trzymać dwóch naraz
-            self._separator = None
-            self._separator = self._factory(model, self.device)
-        return self._separator
-
-    def _put(self, job: Job, only_if_status: JobStatus | None = None, **changes) -> Job:
-        job = job.model_copy(update=changes)
-        # Bez warunku na status zapis i tak wymaga istnienia zadania: nie wskrzeszamy usuniętych
-        self.store.put(job, only_if_status=only_if_status, must_exist=only_if_status is None)
-        return job
+            self.store.s3.delete_object(Bucket=self.store.bucket, Key=key)
+        except Exception:
+            log.exception("Failed to remove orphan S3 object %s", key)

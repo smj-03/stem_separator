@@ -22,7 +22,12 @@ interface IndexEntry {
 type Index = Record<string, IndexEntry>; // id zadania -> wpis
 
 // Cache Storage działa tylko w bezpiecznym kontekście (https albo localhost)
-const supported = typeof caches !== "undefined";
+const isSupported = () => typeof caches !== "undefined";
+
+// Licznik i ostatnia lista zachowywanych zadań chronią przed wyścigiem: zapis w tle
+// z storeStem() nie może odtworzyć cache zadania usuniętego w międzyczasie przez prune/clear.
+let pruneGeneration = 0;
+let lastKeptIds: Set<string> | null = null;
 
 const cacheName = (jobId: string) => CACHE_PREFIX + jobId;
 
@@ -57,9 +62,11 @@ function recordStem(jobId: string, url: string, bytes: number): Index {
 
 // Zwraca zapisany stem albo null, gdy go nie ma (lub cache nie działa)
 export async function readCachedStem(jobId: string, url: string): Promise<ArrayBuffer | null> {
-  if (!supported) return null;
+  if (!isSupported()) return null;
   try {
-    const cache = await caches.open(cacheName(jobId));
+    const name = cacheName(jobId);
+    if (!(await caches.has(name))) return null;
+    const cache = await caches.open(name);
     const res = await cache.match(url);
     if (!res) return null;
     const data = await res.arrayBuffer();
@@ -72,15 +79,20 @@ export async function readCachedStem(jobId: string, url: string): Promise<ArrayB
 
 // Zapisuje stem w tle. Blob kopiuje bajty od razu, więc wywołujący może zaraz potem
 // przekazać bufor do decodeAudioData, które go odłącza (detach).
-export function storeStem(jobId: string, url: string, data: ArrayBuffer): void {
-  if (!supported) return;
+export function storeStem(jobId: string, url: string, data: ArrayBuffer): Promise<void> {
+  if (!isSupported()) return Promise.resolve();
   const body = new Blob([data], { type: "audio/wav" });
-  void (async () => {
+  const gen = pruneGeneration;
+  return (async () => {
     try {
       const cache = await caches.open(cacheName(jobId));
       await cache.put(url, new Response(body));
     } catch {
       // Brak miejsca albo Cache Storage zablokowany (np. tryb prywatny): następnym razem z sieci
+      return;
+    }
+    if (pruneGeneration !== gen && lastKeptIds && !lastKeptIds.has(jobId)) {
+      await caches.delete(cacheName(jobId)).catch(() => {});
       return;
     }
     const index = recordStem(jobId, url, body.size);
@@ -105,8 +117,10 @@ function evict(index: Index, keepJobId: string): void {
 
 // Usuwa stemy zadań spoza listy: skasowanych (także na innym urządzeniu) i innego użytkownika
 export async function pruneStemCache(keepJobIds: string[]): Promise<void> {
-  if (!supported) return;
+  if (!isSupported()) return;
   const keep = new Set(keepJobIds);
+  pruneGeneration++;
+  lastKeptIds = keep;
   const index = readIndex();
   for (const id of Object.keys(index)) {
     if (!keep.has(id)) delete index[id];

@@ -27,6 +27,7 @@ export function Mixer({ job }: { job: Job }) {
   const [engine, setEngine] = useState<MixerEngine | null>(null);
   const [loadProgress, setLoadProgress] = useState<LoadProgress>({ loaded: 0, total: 0 });
   const [error, setError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [master, setMaster] = useState(1);
   const [playing, setPlaying] = useState(false);
@@ -36,10 +37,17 @@ export function Mixer({ job }: { job: Job }) {
   const stemsKey = job.stems.join(",");
 
   useEffect(() => {
+    const stems = stemsKey ? sortStems(stemsKey.split(",")) : [];
+    if (stems.length === 0) {
+      setError("No stems available for this job");
+      return;
+    }
+
     const controller = new AbortController();
     let loaded: MixerEngine | null = null;
     let lastPercent = -1;
-    const stems = sortStems(stemsKey.split(","));
+    setError(null);
+    setLoadProgress({ loaded: 0, total: 0 });
 
     loadMixer(
       job.id,
@@ -76,7 +84,7 @@ export function Mixer({ job }: { job: Job }) {
       controller.abort();
       loaded?.dispose();
     };
-  }, [job.id, job.sample_rate, stemsKey]);
+  }, [job.id, job.sample_rate, stemsKey, retryCount]);
 
   // Głowica: odczyt pozycji z zegara audio co klatkę, tylko podczas odtwarzania
   useEffect(() => {
@@ -108,10 +116,10 @@ export function Mixer({ job }: { job: Job }) {
     if (engine.isPlaying) {
       engine.pause();
       setPosition(engine.position);
+      setPlaying(false);
     } else {
-      engine.play();
+      void engine.play().then(() => setPlaying(engine.isPlaying));
     }
-    setPlaying(engine.isPlaying);
   }, [engine]);
 
   // Stop jak w Abletonie: zatrzymuje odtwarzanie i wraca na początek utworu
@@ -172,8 +180,13 @@ export function Mixer({ job }: { job: Job }) {
 
   if (error) {
     return (
-      <div className="panel">
+      <div className="panel status-panel">
         <p className="form-error">Could not load the stems: {error}</p>
+        <div>
+          <button type="button" className="btn btn-ghost" onClick={() => setRetryCount((n) => n + 1)}>
+            Retry
+          </button>
+        </div>
       </div>
     );
   }

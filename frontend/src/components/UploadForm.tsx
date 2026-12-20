@@ -33,9 +33,14 @@ export function UploadForm({ models, info, onCreated }: Props) {
   function pick(candidate: File | undefined) {
     if (!candidate) return;
     setError(null);
-    const ext = candidate.name.slice(candidate.name.lastIndexOf(".")).toLowerCase();
+    const dot = candidate.name.lastIndexOf(".");
+    const ext = dot > 0 ? candidate.name.slice(dot).toLowerCase() : "";
     if (extensions.length && !extensions.includes(ext)) {
       setError(`Unsupported file type. Use one of: ${extensions.join(", ")}`);
+      return;
+    }
+    if (candidate.size === 0) {
+      setError("File is empty");
       return;
     }
     if (info && candidate.size > info.max_upload_mb * 1024 * 1024) {
@@ -117,6 +122,7 @@ export function UploadForm({ models, info, onCreated }: Props) {
             {items.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label}
+                {m.id === info?.default_model ? " (default)" : ""}
               </option>
             ))}
           </optgroup>

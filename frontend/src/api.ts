@@ -50,7 +50,7 @@ function errorMessage(body: unknown, status: number): string {
 export const LOGIN_URL = "/api/auth/login";
 export const LOGOUT_URL = "/api/auth/logout";
 
-function redirectToLogin(): never {
+export function redirectToLogin(): never {
   window.location.href = LOGIN_URL;
   throw new Error("Redirecting to login…");
 }
