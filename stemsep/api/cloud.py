@@ -309,6 +309,8 @@ class Worker:
             )
         except JobConflict:
             return
+        # %r: nazwa pliku pochodzi od użytkownika i może zawierać np. znaki nowej linii
+        log.info("Job %s started: %r with %s", job_id, job.filename, job.model)
         try:
             with tempfile.TemporaryDirectory(prefix="stemsep-") as tmp:
                 self._separate(job, Path(tmp))
@@ -363,6 +365,7 @@ class Worker:
             separation_s=elapsed,
             stems=list(result.stems),
         )
+        log.info("Job %s done: separated on %s in %.1fs", job.id, separator.device, elapsed)
 
     def _get_separator(self, model: str) -> BaseSeparator:
         if self._separator is None or self._separator.name != model:

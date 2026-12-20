@@ -173,7 +173,8 @@ def s3_keys() -> list[str]:
     return [o["Key"] for o in boto3.client("s3").list_objects_v2(Bucket=BUCKET).get("Contents", [])]
 
 
-def test_job_goes_through_queue_dynamodb_and_s3(queue_url):
+def test_job_goes_through_queue_dynamodb_and_s3(queue_url, caplog):
+    caplog.set_level("INFO", logger="stemsep")
     worker = make_worker(queue_url)
     client = make_client(queue_url)
 
@@ -185,6 +186,9 @@ def test_job_goes_through_queue_dynamodb_and_s3(queue_url):
     assert done["stems"] == STEMS
     assert done["progress"] == 1.0
     assert [j["id"] for j in client.get("/api/jobs").json()] == [job["id"]]
+    started, finished = caplog.messages
+    assert started == f"Job {job['id']} started: 'My Song.wav' with htdemucs"
+    assert finished.startswith(f"Job {job['id']} done: separated on cpu in ")
 
     # Pliki leżą w katalogu właściciela
     assert all(key.startswith(f"users/alice/jobs/{job['id']}/") for key in s3_keys())
