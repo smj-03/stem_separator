@@ -1,0 +1,1038 @@
+/*
+  Styl z moodboardu: szara "obudowa" jak w Abletonie, czarne obrysy 1px, kwadratowe rogi,
+  Helvetica i trzy kolory logo (róż, fiolet, zieleń) jako kolory stemów i akcent.
+*/
+:root {
+  --ink: #000;
+  --paper: #fff;
+  --chassis: #d9d9d9;
+  --chassis-stripe: #cccccc;
+  --strip: #ececec;
+  --line-soft: #c4c4c4;
+  --muted: #555;
+  --lilac: #7665b1;
+  --lilac-dark: #5f4f9c;
+  --lilac-tint: #e3dff1;
+  --pink: #d971a8;
+  --green: #31ba8a;
+  --butter: #e8c547;
+  --danger: #e5675e;
+  --danger-ink: #b3261e;
+  --danger-tint: #f8dcd9;
+  --topbar-h: 52px;
+
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink);
+  /* Ledwo widoczne ukośne paski; przejścia co 0,5 px wygładzają krawędzie */
+  background: repeating-linear-gradient(
+    135deg,
+    var(--chassis) 0 3.5px,
+    var(--chassis-stripe) 4px 5.5px,
+    var(--chassis) 6px
+  );
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+  border-radius: 0;
+}
+
+a {
+  color: inherit;
+}
+
+code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 0.9em;
+  background: rgba(0, 0, 0, 0.07);
+  padding: 1px 4px;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* --- Układ: pasek górny, panel boczny i widok główny jak okna DAW --- */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: var(--topbar-h);
+  padding: 0 20px;
+  background: var(--strip);
+  border-bottom: 1px solid var(--ink);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  text-decoration: none;
+}
+
+.brand-logo {
+  display: block;
+  height: 30px;
+  width: auto;
+}
+
+/* Małe litery leżą poniżej środka wiersza, więc podnosimy napis do osi logo */
+.brand-name {
+  position: relative;
+  top: -2px;
+}
+
+/* Nazwa aplikacji pikselową czcionką; 1.1em wyrównuje wysokość liter do Helvetiki obok */
+.wordmark {
+  color: var(--lilac-dark);
+  font-family: "Pixelify Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-size: 1.1em;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+.tagline {
+  padding-left: 16px;
+  border-left: 1px solid var(--line-soft);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.logout {
+  margin-left: auto;
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 20px;
+  background: var(--danger-tint);
+  border-bottom: 1px solid var(--ink);
+}
+
+.banner-close {
+  margin-left: auto;
+  background: none;
+  border: none;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr);
+  align-items: start;
+  min-height: calc(100vh - var(--topbar-h));
+}
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  top: var(--topbar-h);
+  height: calc(100vh - var(--topbar-h));
+  background: var(--paper);
+  border-right: 1px solid var(--ink);
+}
+
+/* Treść ze stopką: przy krótkiej treści stopka leży na dole okna, obok adresu z panelu */
+.main-column {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 24px;
+}
+
+.panel {
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  padding: 16px;
+}
+
+/* W panelu bocznym sekcje leżą jedna pod drugą, rozdzielone tylko linią */
+.sidebar > .panel {
+  border: 0;
+  border-bottom: 1px solid var(--ink);
+}
+
+.sidebar > .history {
+  border-bottom: 0;
+}
+
+/* Historia zajmuje całą wolną wysokość, więc adres zawsze leży na dole panelu */
+.account,
+.footer {
+  flex-shrink: 0;
+  padding: 7px 16px;
+  background: var(--strip);
+  border-top: 1px solid var(--ink);
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -16px -16px 16px;
+  padding: 7px 16px;
+  background: var(--strip);
+  border-bottom: 1px solid var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.count {
+  padding: 0 5px;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 900px) {
+  .layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+  .sidebar {
+    position: static;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--ink);
+  }
+  .job-list {
+    max-height: 320px;
+  }
+  .content {
+    padding: 16px;
+  }
+  .tagline {
+    display: none;
+  }
+}
+
+/* --- Przyciski i pola --- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.1s;
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--lilac);
+  color: var(--paper);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--lilac-dark);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--strip);
+}
+
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.icon-btn:hover:not(:disabled),
+.icon-btn[aria-expanded="true"] {
+  border-color: var(--ink);
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.icon-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.icon-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+select {
+  width: 100%;
+  padding: 7px 30px 7px 10px;
+  border: 1px solid var(--ink);
+  background: var(--paper)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0h10L5 6z'/%3E%3C/svg%3E")
+    no-repeat right 10px center;
+  appearance: none;
+  cursor: pointer;
+}
+
+/* Nie wybrano modelu: podpowiedź "Choose a model" wyszarzona, opcje na liście normalnie */
+select.placeholder {
+  color: var(--muted);
+}
+
+select.placeholder option {
+  color: var(--ink);
+}
+
+.form-error {
+  color: var(--danger-ink);
+  font-size: 13px;
+}
+
+/* Suwaki: wypełnienie do --fill rysowane gradientem tła; :where(), żeby klasy mogły
+   nadpisać kolory bez walki o specyficzność */
+:where(input[type="range"]) {
+  --fill: 0%;
+  --track-color: var(--ink);
+  --rest-color: var(--line-soft);
+}
+
+input[type="range"] {
+  appearance: none;
+  height: 4px;
+  background: linear-gradient(
+    to right,
+    var(--track-color) var(--fill),
+    var(--rest-color) var(--fill)
+  );
+  cursor: pointer;
+  margin: 0;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 9px;
+  height: 16px;
+  border: 1px solid var(--ink);
+  border-radius: 0;
+  background: var(--paper);
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 9px;
+  height: 16px;
+  border: 1px solid var(--ink);
+  border-radius: 0;
+  background: var(--paper);
+}
+
+/* --- Formularz przesyłania --- */
+
+.upload {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.upload .panel-title {
+  margin-bottom: 0;
+}
+
+.dropzone {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  border: 1px dashed var(--ink);
+  background: var(--strip);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.dropzone:hover,
+.dropzone.dragging {
+  border-color: var(--lilac);
+  background: var(--lilac-tint);
+}
+
+.dropzone.has-file {
+  border-style: solid;
+  background: var(--paper);
+}
+
+.dropzone input {
+  display: none;
+}
+
+.dropzone-hint,
+.dropzone-file {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dropzone strong {
+  color: var(--ink);
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dropzone small {
+  font-size: 12px;
+}
+
+.model-info {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.stem-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* Etykiety stemów: pełny kolor stemu, jak kolorowe klipy w DAW */
+.stem-chip {
+  padding: 0 6px;
+  border: 1px solid var(--ink);
+  background: var(--stem);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 18px;
+}
+
+/* --- Pasek postępu --- */
+
+.progress {
+  height: 10px;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  overflow: hidden;
+}
+
+.progress.small {
+  height: 6px;
+}
+
+.progress.tiny {
+  height: 4px;
+  margin-top: 6px;
+  border: 0;
+  background: var(--line-soft);
+}
+
+.progress-bar {
+  height: 100%;
+  background: var(--lilac);
+  transition: width 0.3s ease;
+}
+
+/* Postęp nieznany (Open-Unmix, ładowanie modelu): przesuwający się fragment */
+.progress.indeterminate .progress-bar {
+  width: 35% !important;
+  animation: indeterminate 1.3s ease-in-out infinite;
+}
+
+@keyframes indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(290%);
+  }
+}
+
+/* --- Historia --- */
+
+.history {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+/* Lista przylega do krawędzi panelu, wiersze rozdziela cienka linia */
+.job-list {
+  list-style: none;
+  margin: -16px;
+  padding: 0;
+  overflow-y: auto;
+}
+
+.job-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--line-soft);
+  cursor: pointer;
+}
+
+.job-item:hover {
+  background: var(--strip);
+}
+
+.job-item.selected {
+  background: var(--lilac);
+  color: var(--paper);
+}
+
+.job-item.selected .job-item-meta {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.job-item.selected .progress.tiny {
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.job-item.selected .progress-bar {
+  background: var(--paper);
+}
+
+.job-item-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.job-item-name {
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job-item-meta {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Statusy jako małe etykiety z obrysem */
+.badge {
+  padding: 0 6px;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.badge-queued {
+  background: var(--strip);
+}
+
+.badge-running {
+  background: var(--butter);
+}
+
+.badge-done {
+  background: var(--green);
+}
+
+.badge-failed {
+  background: var(--danger);
+}
+
+/* --- Widok zadania --- */
+
+.job-view {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.job-header {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Duża czcionka ma nad literami pusty pas; ujemny margines wyrównuje odstęp nad tytułem
+   do odstępu z lewej (mierzone do krawędzi liter) */
+.job-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  margin-top: -14px;
+}
+
+.job-title h1,
+.title-input {
+  font-size: 36px;
+  line-height: 1.1;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.job-title h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Trzy kropki zawsze przy prawej krawędzi, niezależnie od długości tytułu */
+.job-menu {
+  position: relative;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+}
+
+.menu button {
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu button + button {
+  border-top: 1px solid var(--ink);
+}
+
+.menu button:hover:not(:disabled) {
+  background: var(--strip);
+}
+
+.menu button.danger:hover:not(:disabled) {
+  background: var(--danger);
+}
+
+.menu button:disabled {
+  color: var(--muted);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Edycja nazwy wygląda jak sam tytuł: bez ramki i tła, widać tylko migający kursor */
+.title-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+}
+
+/* Parametry zadania jako rząd pól, jak parametry urządzenia w Abletonie;
+   tło w kolorze tuszu prześwituje przez 1px przerwy i rysuje linie podziału */
+.job-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  margin: 0;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+}
+
+.job-meta div {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  padding: 5px 14px 6px 10px;
+  background: var(--paper);
+}
+
+.job-meta dt {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.job-meta dd {
+  margin: 0;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.job-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.status-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.status-title {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.error-details {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--ink);
+  background: var(--danger-tint);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 900px) {
+  .job-title {
+    margin-top: -4px;
+  }
+  .job-title h1,
+  .title-input {
+    font-size: 28px;
+  }
+}
+
+/* --- Mikser --- */
+
+.mixer-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mixer {
+  /* Szerokość nagłówka ścieżki; transport używa jej, żeby suwak zaczynał się razem z przebiegami */
+  --strip-w: 220px;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.transport {
+  /* Wspólna wysokość przycisków transportu, licznika czasu i "Reset mix" */
+  --control-h: 32px;
+  /* Jeden odstęp dla wszystkiego: między elementami, wierszami i od krawędzi */
+  --transport-gap: 10px;
+  display: flex;
+  align-items: center;
+  gap: var(--transport-gap);
+  padding: var(--transport-gap);
+  background: var(--strip);
+  border-bottom: 1px solid var(--ink);
+  flex-wrap: wrap;
+}
+
+/* Play, stop i czas zajmują szerokość nagłówka ścieżki (z odstępami po bokach),
+   więc suwak pozycji zaczyna się dokładnie nad lewą krawędzią przebiegów */
+.transport-head {
+  display: flex;
+  gap: var(--transport-gap);
+  width: calc(var(--strip-w) - 2 * var(--transport-gap));
+  flex-shrink: 0;
+}
+
+.transport-head .time {
+  flex: 1;
+}
+
+/* Przycisk play robi się fioletowy z białą ikoną, gdy utwór gra */
+.transport-btn {
+  display: grid;
+  place-items: center;
+  width: var(--control-h);
+  height: var(--control-h);
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.1s;
+}
+
+.transport-btn:hover {
+  background: var(--lilac-tint);
+}
+
+.transport-btn.playing {
+  background: var(--lilac);
+  color: var(--paper);
+}
+
+.transport-btn:active {
+  transform: translateY(1px);
+}
+
+.time {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-h);
+  min-width: 108px;
+  padding: 0 8px;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.transport .btn {
+  height: var(--control-h);
+  padding-block: 0;
+}
+
+.seek {
+  --track-color: var(--lilac);
+  flex: 1;
+  min-width: 160px;
+}
+
+.master {
+  display: flex;
+  align-items: center;
+  gap: var(--transport-gap);
+}
+
+.master input {
+  --track-color: var(--lilac);
+  width: 90px;
+}
+
+.track {
+  display: grid;
+  grid-template-columns: var(--strip-w) minmax(0, 1fr);
+  border-bottom: 1px solid var(--ink);
+}
+
+/* Wyciszony stem szarzeje jak wyłączona ścieżka w Abletonie. Kolor stemu jest
+   ustawiony w atrybucie style ścieżki, więc nadpisujemy go na jej dzieciach. */
+.track.silent > * {
+  --stem: #cfcfcf;
+}
+
+.track.silent .waveform-canvas {
+  opacity: 0.35;
+}
+
+.track-strip {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 8px 8px 12px;
+  background: var(--stem);
+  border-right: 1px solid var(--ink);
+  transition: background 0.15s;
+}
+
+.track-name {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.track-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.track-controls .volume {
+  --track-color: var(--ink);
+  --rest-color: rgba(0, 0, 0, 0.25);
+  flex: 1;
+  min-width: 0;
+  margin: 0 6px;
+}
+
+.toggle {
+  width: 24px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.toggle:hover {
+  background: var(--strip);
+}
+
+/* Włączone M i S mają własne kolory, żeby z daleka było widać, co jest wyciszone, a co solo */
+.toggle.mute.on {
+  background: var(--danger);
+}
+
+.toggle.solo.on {
+  background: var(--butter);
+}
+
+/* Przebieg jak klip w aranżacji: jasny odcień koloru stemu i czarne słupki */
+.waveform {
+  position: relative;
+  height: 76px;
+  background: color-mix(in srgb, var(--stem) 55%, var(--paper));
+  cursor: pointer;
+  overflow: hidden;
+  touch-action: none;
+  transition: background 0.15s;
+}
+
+.waveform-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.8;
+}
+
+.waveform-played {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: rgba(0, 0, 0, 0.1);
+  pointer-events: none;
+}
+
+/* Podpowiedź jako pasek stanu na dole miksera */
+.hint {
+  padding: 6px 14px;
+  background: var(--strip);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+@media (max-width: 700px) {
+  .track {
+    grid-template-columns: 1fr;
+  }
+  .track-strip {
+    border-right: 0;
+    border-bottom: 1px solid var(--ink);
+  }
+}
+
+/* --- Stan pusty --- */
+
+/* Wypełnia widok do stopki, więc odstęp pod ramką jest taki sam jak nad nią */
+.empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 72px 24px;
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  text-align: center;
+}
+
+.empty-logo {
+  width: min(320px, 80%);
+  height: auto;
+  margin-bottom: 16px;
+}
+
+.empty h2 {
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.empty p {
+  max-width: 440px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress.indeterminate .progress-bar {
+    animation: none;
+  }
+}

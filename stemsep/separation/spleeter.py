@@ -15,7 +15,7 @@ import tempfile
 import numpy as np
 import soundfile as sf
 
-from stemsep.separation.base import BaseSeparator, SeparationResult
+from stemsep.separation.base import BaseSeparator, ProgressCallback, SeparationResult
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = PROJECT_ROOT / "backends" / "spleeter"
@@ -37,6 +37,9 @@ class SpleeterSeparatorError(RuntimeError):
 class SpleeterSeparator(BaseSeparator):
     """Separacja pretrenowanym modelem Spleeter (Deezer) przez osobny proces."""
 
+    # Spleeter działa tu zawsze na CPU w osobnym procesie
+    device = "cpu"
+
     def __init__(self, variant: str = "4stems"):
         if variant not in STEMS:
             raise ValueError(f"Unknown Spleeter variant {variant!r}, choose from {list(STEMS)}")
@@ -51,7 +54,10 @@ class SpleeterSeparator(BaseSeparator):
     def sample_rate(self) -> int:
         return 44100
 
-    def separate(self, input_path: Path) -> SeparationResult:
+    def separate(
+        self, input_path: Path, on_progress: ProgressCallback | None = None
+    ) -> SeparationResult:
+        # Podproces oddaje wynik dopiero na końcu, więc postępu nie raportujemy
         with tempfile.TemporaryDirectory(prefix="stemsep-spleeter-") as tmp:
             out_dir = Path(tmp)
             self._run_worker(Path(input_path).resolve(), out_dir)

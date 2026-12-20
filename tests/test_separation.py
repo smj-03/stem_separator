@@ -63,6 +63,7 @@ def test_get_separator_picks_spleeter_by_name():
     separator = get_separator("spleeter-2stems")
     assert isinstance(separator, SpleeterSeparator)
     assert separator.name == "spleeter-2stems"
+    assert separator.device == "cpu"
     assert separator.stem_names == ["vocals", "accompaniment"]
 
 
@@ -80,7 +81,8 @@ def test_spleeter_rejects_unknown_variant():
 def test_spleeter_returns_four_stereo_stems(short_wav):
     from stemsep.separation.spleeter import SpleeterSeparator
 
-    result = SpleeterSeparator("4stems").separate(short_wav)
+    # on_progress przekazuje worker aplikacji webowej; Spleeter je przyjmuje, ale nie wywołuje
+    result = SpleeterSeparator("4stems").separate(short_wav, on_progress=lambda p: None)
     assert set(result.stems) == {"drums", "bass", "other", "vocals"}
     for audio in result.stems.values():
         assert audio.shape == (2, SR * 3)
@@ -97,3 +99,47 @@ def test_spleeter_handles_mono_array_and_resampling():
     for audio in result.stems.values():
         assert audio.shape[0] == 2
         assert np.isfinite(audio).all()
+
+
+# --- Open-Unmix ---
+
+
+def test_openunmix_rejects_unknown_model():
+    from stemsep.separation.openunmix import OpenUnmixSeparator
+
+    with pytest.raises(ValueError):
+        OpenUnmixSeparator("umx-unknown")
+
+
+@pytest.fixture(scope="session")
+def umx_separator():
+    from stemsep.separation import get_separator
+
+    return get_separator("umxhq", device="cpu")
+
+
+@pytest.mark.slow
+def test_get_separator_picks_openunmix_by_name(umx_separator):
+    from stemsep.separation.openunmix import OpenUnmixSeparator
+
+    assert isinstance(umx_separator, OpenUnmixSeparator)
+    assert umx_separator.name == "umxhq"
+
+
+@pytest.mark.slow
+def test_openunmix_returns_four_stereo_stems(umx_separator, short_wav):
+    result = umx_separator.separate(short_wav)
+    assert set(result.stems) == {"drums", "bass", "other", "vocals"}
+    for audio in result.stems.values():
+        assert audio.shape == (2, SR * 3)
+        assert np.isfinite(audio).all()
+
+
+@pytest.mark.slow
+def test_openunmix_handles_mono_array_and_resampling(umx_separator):
+    mono_22k = np.zeros(22050 * 2, dtype="float32")  # cisza, mono, inne próbkowanie
+    result = umx_separator.separate_waveform(mono_22k, 22050)
+    assert result.sample_rate == 44100
+    for audio in result.stems.values():
+        assert audio.shape[0] == 2
+        assert np.isfinite(audio).all()  # cisza nie może dać NaN
