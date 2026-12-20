@@ -140,5 +140,152 @@ def worker(
     Worker(JobStore(table, bucket), queue_url, get_separator, device).run()
 
 
+@app.command(help="Evaluate one or more models on MUSDB18-HQ (BSS Eval v4 + SI-SDR) to CSV.")
+def evaluate(
+    model: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="Model name (repeatable, e.g. --model htdemucs --model mdx-a; default: htdemucs).",
+        ),
+    ] = None,
+    all_4stems: Annotated[
+        bool,
+        typer.Option(
+            "--all-4stems",
+            help="Evaluate all 4-stem models from the catalog (cannot be combined with --model).",
+        ),
+    ] = False,
+    mode: Annotated[
+        str,
+        typer.Option(
+            help="Evaluation targets: auto (4stems for 4+ stem models, 2stems for 2-stem models), "
+            "4stems (drums/bass/other/vocals) or 2stems (vocals/accompaniment).",
+        ),
+    ] = "auto",
+    device: Annotated[
+        str | None, typer.Option(help="cpu, mps or cuda (default: auto; ignored by Spleeter).")
+    ] = None,
+    root: Annotated[
+        Path,
+        typer.Option(exists=True, file_okay=False, help="MUSDB18-HQ root with train/ and test/."),
+    ] = Path("data/external/musdb18hq"),
+    subset: Annotated[str, typer.Option(help="Dataset split: test or train.")] = "test",
+    limit: Annotated[
+        int | None, typer.Option(min=1, help="Evaluate only the first N tracks (sorted by name).")
+    ] = None,
+    out: Annotated[Path, typer.Option(help="Directory for result CSV files.")] = Path("reports"),
+    overwrite: Annotated[
+        bool,
+        typer.Option("--overwrite", help="Re-evaluate tracks instead of resuming existing CSV."),
+    ] = False,
+    report: Annotated[
+        bool,
+        typer.Option("--report", help="Generate comparison tables and charts after evaluation."),
+    ] = False,
+) -> None:
+    """Ocenia jeden lub więcej modeli na MUSDB18-HQ; przerwany przebieg można wznowić."""
+    # Import leniwy: musdb, museval, pandas i psutil są potrzebne tylko ewaluacji
+    from stemsep import evaluation
+
+    if mode not in ("auto", "4stems", "2stems"):
+        raise typer.BadParameter("mode must be one of: auto, 4stems, 2stems", param_hint="--mode")
+    if all_4stems and model:
+        raise typer.BadParameter("Cannot combine --all-4stems with --model")
+
+    if all_4stems:
+        from stemsep.api.catalog import FOUR_STEMS, MODELS
+
+        models = [m.id for m in MODELS if set(m.stems) == set(FOUR_STEMS)]
+    else:
+        models = model or ["htdemucs"]
+
+    # Najpierw wczytujemy listę utworów, żeby błąd ścieżki pojawił się przed ładowaniem wag
+    tracks = evaluation.load_tracks(root, subset=subset, limit=limit)
+
+    for idx, model_name in enumerate(models):
+        if idx > 0:
+            typer.echo("")
+        separator = get_separator(model_name, device=device)
+        try:
+            resolved_mode = evaluation.resolve_mode(separator.stem_names, mode)
+            out_csv = evaluation.output_csv_path(out, separator.name, subset, resolved_mode)
+
+            def on_track(i: int, total: int, name: str, rows: list[dict]) -> None:
+                scores = ", ".join(f"{r['target']} {r['SDR']:.2f}" for r in rows)
+                sep_s = rows[0]["separation_s"]
+                ram_mb = rows[0]["peak_ram_mb"]
+                typer.echo(
+                    f"[{i}/{total}] {name}: SDR {scores} ({sep_s:.1f}s, RAM {ram_mb:.0f} MB)"
+                )
+
+            typer.echo(
+                f"Evaluating {separator.name} ({resolved_mode}) on {len(tracks)} {subset} "
+                f"tracks -> {out_csv}"
+            )
+            df = evaluation.evaluate(
+                separator,
+                tracks,
+                out_csv,
+                mode=resolved_mode,
+                overwrite=overwrite,
+                on_track=on_track,
+            )
+
+            typer.echo(f"\nMedian over {df['track'].nunique()} tracks (dB):")
+            typer.echo(evaluation.summarize_model(df).to_string(float_format="%.2f"))
+            rtf = evaluation.realtime_factor(df)
+            peak_ram = df["peak_ram_mb"].max()
+            perf = f"RTF on {separator.device}: {rtf:.3f} | Peak RAM: {peak_ram:.0f} MB"
+            if df["peak_vram_mb"].notna().any():
+                perf += f" | Peak VRAM: {df['peak_vram_mb'].max():.0f} MB"
+            typer.echo(perf)
+        finally:
+            del separator
+            evaluation.release_memory()
+
+    if report:
+        typer.echo("")
+        _emit_report(out, mode=None if mode == "auto" else mode, subset=subset, charts=True)
+
+
+@app.command(help="Build comparison CSV/Markdown tables and PNG charts from evaluation CSVs.")
+def report(
+    in_dir: Annotated[
+        Path,
+        typer.Option(
+            "--dir", exists=True, file_okay=False, help="Directory with eval_*.csv files."
+        ),
+    ] = Path("reports"),
+    mode: Annotated[
+        str | None,
+        typer.Option(help="Filter by mode: 4stems or 2stems (default: all modes found)."),
+    ] = None,
+    subset: Annotated[
+        str | None, typer.Option(help="Filter by dataset split, e.g. test or train.")
+    ] = None,
+    charts: Annotated[
+        bool, typer.Option("--charts/--no-charts", help="Also generate PNG comparison figures.")
+    ] = True,
+) -> None:
+    """Tworzy zbiorcze tabele CSV/Markdown i wykresy PNG ze wszystkich plików eval_*.csv."""
+    if mode is not None and mode not in ("4stems", "2stems"):
+        raise typer.BadParameter("mode must be one of: 4stems, 2stems", param_hint="--mode")
+    _emit_report(in_dir, mode=mode, subset=subset, charts=charts)
+
+
+def _emit_report(report_dir: Path, *, mode: str | None, subset: str | None, charts: bool) -> None:
+    from stemsep import evaluation
+
+    outputs = evaluation.generate_report(report_dir, mode=mode, subset=subset, charts=charts)
+    for current_mode, bundle in outputs.items():
+        summary = bundle["summary"]
+        typer.echo(f"=== Summary ({current_mode}) ===")
+        typer.echo(summary.to_string(index=False, float_format="%.2f"))
+        typer.echo(f"Saved: {bundle['csv']}")
+        typer.echo(f"Saved: {bundle['markdown']}")
+        for fig_path in bundle["figures"]:
+            typer.echo(f"Saved: {fig_path}")
+
+
 if __name__ == "__main__":
     app()

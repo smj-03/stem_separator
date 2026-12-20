@@ -80,8 +80,13 @@ and only shows the logged-in user's jobs:
 ├── Makefile                     <- Common dev, test, lint, build, and AWS tasks
 ├── pyproject.toml               <- Python package metadata, dependencies, ruff & pytest config
 ├── stemsep                      <- Python package
-│   ├── cli.py                   <- Typer CLI (`separate`, `serve`, `worker`)
+│   ├── cli.py                   <- Typer CLI (`separate`, `serve`, `worker`, `evaluate`, `report`)
 │   ├── worker.py                <- SQS background worker executing separations
+│   ├── evaluation               <- MUSDB18-HQ benchmark pipeline (BSS Eval v4, SI-SDR, resources, reports)
+│   │   ├── metrics.py           <- museval (SDR/SIR/SAR/ISR), SI-SDR, 4-stem & 2-stem target mapping
+│   │   ├── resources.py         <- Wall-clock, peak RAM (incl. child processes), and CUDA VRAM monitor
+│   │   ├── runner.py            <- Resumable MUSDB18-HQ evaluation runner and SiSEC18 aggregation
+│   │   └── report.py            <- Comparison CSV/Markdown tables and 300 DPI PNG charts
 │   ├── separation               <- Separation backends behind `BaseSeparator`
 │   │   ├── base.py              <- Common interface and `SeparationResult`
 │   │   ├── audio.py             <- Shared ffmpeg audio decoder
@@ -107,6 +112,25 @@ and only shows the logged-in user's jobs:
 ├── scripts                      <- AWS provisioning (`aws_setup.sh`), deploy (`aws_deploy.sh`),
 │                                   and Cognito branding (`login_style.py`)
 └── tests                        <- FastAPI/moto integration tests and separation backend tests
+```
+
+## Evaluation (MUSDB18-HQ)
+
+Run resumable evaluation on MUSDB18-HQ (computes BSS Eval v4 `SDR`, `SIR`, `SAR`, `ISR` via
+`museval`, `SI-SDR`, real-time factor, peak RAM including subprocesses, and CUDA VRAM):
+
+```bash
+# Evaluate all 4-stem models from the catalog and generate summary tables + PNG charts
+uv run stemsep evaluate --all-4stems --report
+
+# Or evaluate specific models
+uv run stemsep evaluate --model htdemucs --model mdx-a --model umxhq --model spleeter-4stems --report
+
+# Compare 2-stem and 4-stem models head-to-head on (vocals, accompaniment)
+uv run stemsep evaluate --model spleeter-2stems --model htdemucs --mode 2stems --report
+
+# Regenerate comparison tables and charts from existing CSVs in reports/
+uv run stemsep report --dir reports
 ```
 
 ## Testing & Linting
