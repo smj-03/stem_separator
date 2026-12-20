@@ -30,6 +30,8 @@ set -euo pipefail
 command -v ffmpeg >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq ffmpeg; }
 [ -x ~/.local/bin/uv ] || curl -LsSf https://astral.sh/uv/install.sh | sh
 cd ~/stemsep && ~/.local/bin/uv sync --no-dev
+# Osobne środowisko Spleetera (TensorFlow), żeby nie instalowało się dopiero przy pierwszym zadaniu
+~/.local/bin/uv sync --project workers/spleeter
 
 sudo install -m 600 /dev/stdin /etc/stemsep.env <<ENV
 AWS_DEFAULT_REGION=$AWS_DEFAULT_REGION
@@ -51,6 +53,8 @@ After=network-online.target
 User=ubuntu
 WorkingDirectory=/home/ubuntu/stemsep
 EnvironmentFile=/etc/stemsep.env
+# Backend Spleetera uruchamia uv, którego nie ma w domyślnym PATH systemd
+Environment=PATH=/home/ubuntu/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/home/ubuntu/stemsep/.venv/bin/stemsep worker
 Restart=always
 

@@ -40,17 +40,21 @@ def separate(
     model: Annotated[
         str,
         typer.Option(
-            help="Demucs model (htdemucs, htdemucs_ft, mdx_extra, ...) "
-            "or Open-Unmix model (umxhq, umx, umxl)."
+            help="Demucs model (htdemucs, htdemucs_ft, mdx_extra, ...), "
+            "Open-Unmix model (umxhq, umx, umxl) "
+            "or Spleeter variant (spleeter-2stems, spleeter-4stems, spleeter-5stems)."
         ),
     ] = "htdemucs",
-    device: Annotated[str | None, typer.Option(help="cpu, mps or cuda (default: auto).")] = None,
+    device: Annotated[
+        str | None, typer.Option(help="cpu, mps or cuda (default: auto; ignored by Spleeter).")
+    ] = None,
     out: Annotated[Path, typer.Option(help="Output root directory.")] = Path("data/processed"),
 ) -> None:
     """Separuje utwór na stemy i zapisuje je jako pliki WAV."""
     separator = get_separator(model, device=device)
 
     # Mierzymy sam czas separacji (bez ładowania modelu) - przyda się do porównań.
+    # Uwaga: dla Spleetera czas obejmuje też start podprocesu i ładowanie TensorFlow.
     start = time.perf_counter()
     result = separator.separate(input_path)
     elapsed = time.perf_counter() - start

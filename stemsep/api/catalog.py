@@ -62,6 +62,27 @@ MODELS = [
         description="Larger Open-Unmix trained on ~400 h of extra data (CC BY-NC-SA 4.0).",
         stems=FOUR_STEMS,
     ),
+    ModelInfo(
+        id="spleeter-2stems",
+        family="Spleeter",
+        label="Spleeter 2 stems",
+        description="Deezer's spectrogram U-Net (2019). Vocals and everything else.",
+        stems=["vocals", "other"],
+    ),
+    ModelInfo(
+        id="spleeter-4stems",
+        family="Spleeter",
+        label="Spleeter 4 stems",
+        description="Deezer's spectrogram U-Net (2019). Always runs on the CPU.",
+        stems=FOUR_STEMS,
+    ),
+    ModelInfo(
+        id="spleeter-5stems",
+        family="Spleeter",
+        label="Spleeter 5 stems",
+        description="Spleeter with an additional piano stem.",
+        stems=["drums", "bass", "other", "vocals", "piano"],
+    ),
 ]
 
 MODEL_IDS = {model.id for model in MODELS}
