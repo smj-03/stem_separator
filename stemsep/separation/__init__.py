@@ -2,8 +2,9 @@ from stemsep.separation.base import BaseSeparator, ProgressCallback, SeparationR
 
 __all__ = ["BaseSeparator", "ProgressCallback", "SeparationResult", "get_separator"]
 
-# Nazwy modeli Open-Unmix; trzymane tutaj, żeby rozpoznać je bez importu PyTorcha
+# Nazwy modeli bez importu PyTorcha/ONNX Runtime, żeby importy backendów pozostały leniwe
 OPENUNMIX_MODELS = ("umxhq", "umx", "umxl")
+MDX_MODELS = ("mdx-a", "mdx-b")
 
 
 def get_separator(
@@ -13,7 +14,8 @@ def get_separator(
 
     - "spleeter-<wariant>" (np. spleeter-4stems) uruchamia Spleetera,
     - umxhq, umx, umxl uruchamiają Open-Unmix,
-    - każda inna nazwa jest traktowana jako model Demucs (np. htdemucs, htdemucs_ft).
+    - mdx-a, mdx-b uruchamiają KUIELab MDX-Net (ONNX),
+    - każda inna nazwa jest traktowana jako model Demucs (np. htdemucs, htdemucs_ft, mdx_extra).
 
     Importy są leniwe, żeby ładować tylko bibliotekę wybranego modelu.
     """
@@ -28,6 +30,11 @@ def get_separator(
         from stemsep.separation.openunmix import OpenUnmixSeparator
 
         return OpenUnmixSeparator(model, device=device)
+
+    if model in MDX_MODELS:
+        from stemsep.separation.mdx import MdxSeparator
+
+        return MdxSeparator(model, device=device)
 
     from stemsep.separation.demucs import DemucsSeparator
 

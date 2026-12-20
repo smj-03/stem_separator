@@ -24,7 +24,7 @@ from stemsep.api import create_app
 from stemsep.api.auth import ID_COOKIE, REFRESH_COOKIE, STATE_COOKIE, CognitoAuth
 from stemsep.api.cloud import CloudJobManager, JobStore
 from stemsep.api.jobs import JobNotFound, JobStatus
-from stemsep.separation import BaseSeparator, ProgressCallback, SeparationResult
+from stemsep.separation import MDX_MODELS, BaseSeparator, ProgressCallback, SeparationResult
 from stemsep.separation.spleeter import STEMS as SPLEETER_STEMS
 from stemsep.worker import Worker
 
@@ -395,6 +395,8 @@ def test_me_models_and_info(queue_url):
     # Frontend pokazuje stemy z katalogu jeszcze przed separacją, więc muszą zgadzać się z modelem
     for variant, stems in SPLEETER_STEMS.items():
         assert set(models[f"spleeter-{variant}"]["stems"]) == set(stems)
+    for mdx_model in MDX_MODELS:
+        assert set(models[mdx_model]["stems"]) == set(STEMS)
     info = client.get("/api/info").json()
     assert info["default_model"] == "htdemucs"
     assert client.get("/api/jobs/does-not-exist").status_code == 404

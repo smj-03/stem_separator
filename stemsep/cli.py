@@ -41,6 +41,7 @@ def separate(
         str,
         typer.Option(
             help="Demucs model (htdemucs, htdemucs_ft, mdx_extra, ...), "
+            "KUIELab MDX-Net (mdx-a, mdx-b), "
             "Open-Unmix model (umxhq, umx, umxl) "
             "or Spleeter variant (spleeter-2stems, spleeter-4stems, spleeter-5stems)."
         ),
