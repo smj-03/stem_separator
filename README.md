@@ -8,9 +8,12 @@ A short description of the project.
 
 ## Web app
 
-Log in, upload a song, pick a model (Demucs or Open-Unmix), and listen to the stems in a
+Log in, upload a song, pick a model (Demucs, Open-Unmix or Spleeter), and listen to the stems in a
 synchronized mixer with mute, solo and volume per stem. You can download each stem as a WAV or all
 of them as a ZIP. Each user sees only their own songs and stems.
+
+Spleeter runs in its own TensorFlow environment (`backends/spleeter`), so the worker needs `uv`.
+That environment is installed on the first Spleeter job (`make aws_deploy` does it up front).
 
 Architecture (all on AWS):
 

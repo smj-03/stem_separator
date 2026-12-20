@@ -25,6 +25,7 @@ from stemsep.api.auth import ID_COOKIE, REFRESH_COOKIE, STATE_COOKIE, CognitoAut
 from stemsep.api.cloud import CloudJobManager, JobStore, Worker
 from stemsep.api.jobs import JobStatus
 from stemsep.separation import BaseSeparator, ProgressCallback, SeparationResult
+from stemsep.separation.spleeter import STEMS as SPLEETER_STEMS
 
 SR = 44100
 STEMS = ["drums", "bass", "other", "vocals"]
@@ -375,7 +376,11 @@ def test_interrupted_job_is_marked_failed(queue_url):
 def test_me_models_and_info(queue_url):
     client = make_client(queue_url)
     assert client.get("/api/me").json() == {"email": "alice@example.com"}
-    assert "htdemucs" in {m["id"] for m in client.get("/api/models").json()}
+    models = {m["id"]: m for m in client.get("/api/models").json()}
+    assert "htdemucs" in models
+    # Frontend pokazuje stemy z katalogu jeszcze przed separacją, więc muszą zgadzać się z modelem
+    for variant, stems in SPLEETER_STEMS.items():
+        assert set(models[f"spleeter-{variant}"]["stems"]) == set(stems)
     info = client.get("/api/info").json()
     assert info["default_model"] == "htdemucs"
     assert client.get("/api/jobs/does-not-exist").status_code == 404

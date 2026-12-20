@@ -23,7 +23,7 @@ from stemsep.api.jobs import Job, JobBusy, JobNotFound, JobStatus, UploadTooLarg
 # Katalog frontend/dist w repozytorium (pakiet jest instalowany w trybie edytowalnym)
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
-# Formaty dekodowane przez ffmpeg, z którego korzystają oba backendy separacji
+# Formaty dekodowane przez ffmpeg, z którego korzystają wszystkie backendy separacji
 AUDIO_EXTENSIONS = {
     ".wav",
     ".mp3",

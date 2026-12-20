@@ -82,6 +82,8 @@ class SpleeterSeparator(BaseSeparator):
         # VIRTUAL_ENV głównego projektu myliłby uv przy wyborze środowiska Spleetera
         env.pop("VIRTUAL_ENV", None)
         env["MODEL_PATH"] = str(MODEL_CACHE)
+        # Ukrywa GPU przed TensorFlow (np. na EC2), żeby separator.device = "cpu" było prawdą
+        env["CUDA_VISIBLE_DEVICES"] = "-1"
         # Wycisza logi TensorFlow (zostawia tylko błędy)
         env.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
 
