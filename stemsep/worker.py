@@ -38,9 +38,10 @@ SeparatorFactory = Callable[[str, str | None], BaseSeparator]
 PROGRESS_SAVE_INTERVAL_S = 2.0
 # Przerwa po błędzie komunikacji z SQS, żeby pętla nie zasypywała logów ani systemd
 POLL_ERROR_BACKOFF_S = 5.0
-# Odświeżanie VisibilityTimeout w trakcie długiej separacji (np. na CPU)
-VISIBILITY_TIMEOUT_S = 3600
-VISIBILITY_EXTEND_INTERVAL_S = 300.0
+# Odświeżanie VisibilityTimeout w trakcie separacji: krótki limit (~10 min) pozwala szybko
+# odzyskać zadanie po awarii lub `make aws_deploy`, a heartbeat podtrzymuje długie separacje.
+VISIBILITY_TIMEOUT_S = 600
+VISIBILITY_EXTEND_INTERVAL_S = 120.0
 
 
 def _release_gpu_memory() -> None:
@@ -90,41 +91,62 @@ class Worker:
         messages = response.get("Messages", [])
         for message in messages:
             receipt = message["ReceiptHandle"]
+            msg_id = message.get("MessageId")
+            try:
+                ref = json.loads(message["Body"])
+                user_id, job_id = ref["user_id"], ref["job_id"]
+            except (json.JSONDecodeError, KeyError, TypeError):
+                # Uszkodzona wiadomość nigdy się nie uda, więc usuwamy ją od razu
+                log.exception("Dropping malformed SQS message: %s", message["Body"])
+                self._delete_message(receipt, msg_id)
+                continue
+
             try:
                 with self._visibility_heartbeat(receipt):
-                    ref = json.loads(message["Body"])
-                    self.process(ref["user_id"], ref["job_id"])
+                    self.process(user_id, job_id)
             except Exception:
-                log.exception("Worker error for message %s", message["Body"])
-            # Usuwamy także po błędzie: zadanie ma wtedy status failed. Wiadomość wraca
-            # do kolejki tylko, gdy proces padnie w trakcie (po VisibilityTimeout kolejki).
-            try:
-                self.sqs.delete_message(QueueUrl=self.queue_url, ReceiptHandle=receipt)
-            except Exception:
-                log.exception("Failed to delete SQS message %s", message.get("MessageId"))
+                # Błędy samej separacji process() już zapisał jako failed; wyjątek tutaj oznacza
+                # np. problem z DynamoDB, więc zostawiamy wiadomość w kolejce do ponowienia.
+                log.exception(
+                    "Worker error for message %s; leaving in queue for retry", message["Body"]
+                )
+                continue
+            self._delete_message(receipt, msg_id)
         return bool(messages)
+
+    def _delete_message(self, receipt_handle: str, message_id: str | None) -> None:
+        try:
+            self.sqs.delete_message(QueueUrl=self.queue_url, ReceiptHandle=receipt_handle)
+        except Exception:
+            log.exception("Failed to delete SQS message %s", message_id)
 
     @contextmanager
     def _visibility_heartbeat(self, receipt_handle: str):
-        """Przedłuża VisibilityTimeout w tle, żeby długie zadania nie wróciły do kolejki."""
+        """Ustawia i przedłuża VisibilityTimeout w tle, żeby długie zadania nie wracały."""
         interval = self.visibility_extend_interval_s
         if interval <= 0:
             yield
             return
         stop = threading.Event()
 
-        def extend() -> None:
-            while not stop.wait(interval):
-                try:
-                    self.sqs.change_message_visibility(
-                        QueueUrl=self.queue_url,
-                        ReceiptHandle=receipt_handle,
-                        VisibilityTimeout=self.visibility_timeout_s,
-                    )
-                except Exception:
-                    log.warning("Failed to extend SQS visibility timeout", exc_info=True)
+        def extend_once() -> None:
+            try:
+                self.sqs.change_message_visibility(
+                    QueueUrl=self.queue_url,
+                    ReceiptHandle=receipt_handle,
+                    VisibilityTimeout=self.visibility_timeout_s,
+                )
+            except Exception:
+                log.warning("Failed to extend SQS visibility timeout", exc_info=True)
 
-        thread = threading.Thread(target=extend, daemon=True)
+        # Ustawiamy od razu przy odbiorze (skraca limit także na kolejce z dłuższym domyślnym TTL)
+        extend_once()
+
+        def loop() -> None:
+            while not stop.wait(interval):
+                extend_once()
+
+        thread = threading.Thread(target=loop, daemon=True)
         thread.start()
         try:
             yield

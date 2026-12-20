@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
 
@@ -110,23 +111,10 @@ class SpleeterSeparator(BaseSeparator):
             str(input_path),
             str(out_dir),
         ]
-        # check=False: kod wyjścia sprawdzamy sami, żeby dołączyć stderr do błędu
-        try:
-            proc = subprocess.run(
-                cmd,
-                check=False,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=self.timeout_s,
-            )
-        except subprocess.TimeoutExpired:
-            raise SpleeterSeparatorError(
-                f"Spleeter worker timed out after {self.timeout_s:.0f}s"
-            ) from None
-        if proc.returncode != 0:
+        returncode, stderr = _run_in_process_group(cmd, env=env, timeout_s=self.timeout_s)
+        if returncode != 0:
             # Ostatnie linie stderr zwykle zawierają właściwą przyczynę błędu
-            tail = "\n".join(proc.stderr.strip().splitlines()[-15:])
+            tail = "\n".join(stderr.strip().splitlines()[-15:])
             raise SpleeterSeparatorError(f"Spleeter worker failed:\n{tail}")
 
     def _read_output(self, out_dir: Path) -> SeparationResult:
@@ -136,3 +124,33 @@ class SpleeterSeparator(BaseSeparator):
             for name in meta["stems"]
         }
         return SeparationResult(stems=stems, sample_rate=meta["sample_rate"])
+
+
+def _run_in_process_group(
+    cmd: list[str], env: dict[str, str], timeout_s: float
+) -> tuple[int, str]:
+    """Uruchamia polecenie w nowej grupie procesów i czeka na wynik.
+
+    Timeout i każde inne przerwanie (np. Ctrl+C) zabija całą grupę, czyli uv i Pythona.
+    """
+    proc = subprocess.Popen(
+        cmd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        _, stderr = proc.communicate(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        raise SpleeterSeparatorError(f"Spleeter worker timed out after {timeout_s:.0f}s") from None
+    finally:
+        # Ctrl+C z terminala nie dociera do nowej grupy, więc po przerwaniu zatrzymujemy ją sami
+        if proc.returncode is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.communicate()
+    return proc.returncode, stderr

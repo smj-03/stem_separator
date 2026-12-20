@@ -276,11 +276,14 @@ def test_expired_id_token_is_refreshed(queue_url, monkeypatch):
     assert client.get("/api/jobs").status_code == 401
 
     fresh = id_token("alice")
-    monkeypatch.setattr(CognitoAuth, "_token", lambda self, params: {"id_token": fresh})
+    monkeypatch.setattr(
+        CognitoAuth, "_token", lambda self, params: {"id_token": fresh, "refresh_token": "r2"}
+    )
     client.cookies.set(REFRESH_COOKIE, "refresh")
     response = client.get("/api/jobs")
     assert response.status_code == 200
     assert response.cookies[ID_COOKIE] == fresh
+    assert response.cookies[REFRESH_COOKIE] == "r2"
 
 
 def test_rejects_unknown_model_bad_extension_and_large_file(queue_url):
@@ -400,47 +403,72 @@ def test_me_models_and_info(queue_url):
     assert client.get("/api/jobs/does-not-exist").status_code == 404
 
 
-def test_concurrent_expired_token_refreshes_once(queue_url, monkeypatch):
-    auth = make_auth()
-    jobs = CloudJobManager(JobStore(TABLE, BUCKET), queue_url)
-    app = create_app(jobs, auth, static_dir=None)
-
-    fresh_id = id_token("alice")
-    calls = 0
-    gate = threading.Event()
-
-    def slow_refresh(self, params):
-        nonlocal calls
-        calls += 1
-        gate.wait(2)
-        return {"id_token": fresh_id, "refresh_token": "rotated-refresh"}
-
-    monkeypatch.setattr(CognitoAuth, "_token", slow_refresh)
-    expired = id_token("alice", expires_in=-60)
-    results: list[tuple[int, str | None, str | None]] = []
-
-    def hit():
-        with TestClient(app) as c:
-            c.cookies.set(ID_COOKIE, expired)
-            c.cookies.set(REFRESH_COOKIE, "refresh-1")
-            r = c.get("/api/jobs")
-            results.append(
-                (r.status_code, r.cookies.get(ID_COOKIE), r.cookies.get(REFRESH_COOKIE))
-            )
-
-    threads = [threading.Thread(target=hit) for _ in range(4)]
-    for t in threads:
-        t.start()
-    time.sleep(0.05)
-    gate.set()
-    for t in threads:
-        t.join(5)
-
-    assert calls == 1
-    assert len(results) == 4
-    assert all(
-        code == 200 and tok == fresh_id and ref == "rotated-refresh" for code, tok, ref in results
+def test_worker_keeps_message_on_db_error_and_recovers(queue_url, monkeypatch):
+    # VisibilityTimeout=0 sprawia, że nieusunięta wiadomość wraca od razu przy kolejnym poll()
+    client = make_client(queue_url)
+    worker = Worker(
+        JobStore(TABLE, BUCKET),
+        queue_url,
+        FakeFactory(),
+        "cpu",
+        visibility_timeout_s=0,
+        visibility_extend_interval_s=0.0,
     )
+    sqs = boto3.client("sqs")
+    sqs.set_queue_attributes(QueueUrl=queue_url, Attributes={"VisibilityTimeout": "0"})
+
+    # 1) Błąd DynamoDB przy odczycie: zadanie zostaje queued, wiadomość nie znika, druga próba kończy się done
+    job_id = upload(client).json()["id"]
+    real_get = worker.store.get
+    fail_get = True
+
+    def flaky_get(user_id, jid):
+        nonlocal fail_get
+        if fail_get:
+            fail_get = False
+            raise RuntimeError("dynamodb outage")
+        return real_get(user_id, jid)
+
+    monkeypatch.setattr(worker.store, "get", flaky_get)
+    assert worker.poll(wait_s=0)
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "queued"
+    assert worker.poll(wait_s=0)
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"
+
+    # 2) Błąd zapisu statusu failed po awarii separacji: zadanie wraca jako running -> Interrupted i daje się usunąć
+    failing_worker = Worker(
+        JobStore(TABLE, BUCKET),
+        queue_url,
+        FakeFactory(fail=True),
+        "cpu",
+        visibility_timeout_s=0,
+        visibility_extend_interval_s=0.0,
+    )
+    job2 = upload(client).json()["id"]
+    real_put = failing_worker.store.put
+    fail_failed_put = True
+
+    def flaky_failed_put(job, *args, **kwargs):
+        nonlocal fail_failed_put
+        if job.status == JobStatus.FAILED and fail_failed_put:
+            fail_failed_put = False
+            raise RuntimeError("dynamodb outage on fail")
+        return real_put(job, *args, **kwargs)
+
+    monkeypatch.setattr(failing_worker.store, "put", flaky_failed_put)
+    assert failing_worker.poll(wait_s=0)
+    assert client.get(f"/api/jobs/{job2}").json()["status"] == "running"
+    # Kolejny poll widzi running i oznacza jako Interrupted
+    assert failing_worker.poll(wait_s=0)
+    result = client.get(f"/api/jobs/{job2}").json()
+    assert result["status"] == "failed"
+    assert "Interrupted" in result["error"]
+    assert client.delete(f"/api/jobs/{job2}").status_code == 204
+
+    # 3) Uszkodzony JSON w SQS jest od razu usuwany (nie blokuje kolejki)
+    sqs.send_message(QueueUrl=queue_url, MessageBody="not-json")
+    assert worker.poll(wait_s=0)
+    assert not worker.poll(wait_s=0)
 
 
 def test_submit_cleans_up_on_dynamodb_or_sqs_failure(queue_url, monkeypatch):
@@ -559,12 +587,14 @@ def test_worker_extends_visibility_during_long_job(queue_url, monkeypatch):
     thread = threading.Thread(target=worker.poll, kwargs={"wait_s": 0})
     thread.start()
     deadline = time.monotonic() + 5
-    while not extended:
+    # Natychmiastowe ustawienie przy odbiorze + co najmniej jedno odnowienie w tle
+    while len(extended) < 2:
         assert time.monotonic() < deadline
         time.sleep(0.02)
     gate.set()
     thread.join(5)
     assert extended[0] == 120
+    assert len(extended) >= 2
 
 
 def test_worker_run_retries_after_poll_error(queue_url, monkeypatch):

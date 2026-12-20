@@ -49,11 +49,12 @@ aws s3api put-bucket-cors --bucket "$BUCKET" --cors-configuration "{\"CORSRules\
   \"AllowedHeaders\": [\"*\"],
   \"ExposeHeaders\": [\"Content-Length\"], \"MaxAgeSeconds\": 3600}]}"
 
-# --- SQS: kolejka zadań. VisibilityTimeout dłuższy niż najdłuższa separacja: dopiero po nim
-# wiadomość wraca do kolejki, gdy worker padnie w trakcie. ---
-QUEUE_URL=$(aws sqs create-queue --queue-name "$PREFIX-jobs" \
-  --attributes VisibilityTimeout=3600,ReceiveMessageWaitTimeSeconds=20 \
-  --query QueueUrl --output text)
+# --- SQS: kolejka zadań. Krótki VisibilityTimeout (10 min; worker odświeża go co 2 min),
+# więc po awarii lub `make aws_deploy` przerwane zadanie szybko wraca do kolejki. ---
+QUEUE_URL=$(aws sqs get-queue-url --queue-name "$PREFIX-jobs" --query QueueUrl --output text 2>/dev/null \
+  || aws sqs create-queue --queue-name "$PREFIX-jobs" --query QueueUrl --output text)
+aws sqs set-queue-attributes --queue-url "$QUEUE_URL" \
+  --attributes VisibilityTimeout=600,ReceiveMessageWaitTimeSeconds=20
 
 # --- DynamoDB: stan zadań z kluczem (user_id, job_id); płatność za żądania, bez stałego kosztu ---
 TABLE=$PREFIX-jobs

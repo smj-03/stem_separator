@@ -1,5 +1,8 @@
 import json
+import os
 import subprocess
+import sys
+import time
 
 import numpy as np
 import pytest
@@ -34,14 +37,25 @@ def test_load_audio_decodes_stereo_mono_and_resamples(tmp_path, short_wav):
     assert stereo.dtype == np.float32
     assert stereo.flags.writeable
 
+    # Mono -> stereo musi zachować dokładnie poziom 0 dB (bez -3 dB z ffmpeg -ac 2)
     mono_path = tmp_path / "mono_22k.wav"
     sf.write(mono_path, np.full((22050, 1), 0.25, dtype="float32"), 22050)
     decoded = load_audio(mono_path, SR, channels=2)
     assert decoded.shape[0] == 2
     assert abs(decoded.shape[1] - SR) <= 16
-    np.testing.assert_allclose(decoded[0], decoded[1], atol=1e-5)
+    # Pomijamy skrajne próbki filtru resamplingu i sprawdzamy poziom w środku sygnału
+    mid = decoded[:, 1000:-1000]
+    np.testing.assert_allclose(mid[0], 0.25, atol=1e-4)
+    np.testing.assert_allclose(mid[1], 0.25, atol=1e-4)
 
-    with pytest.raises(RuntimeError, match="ffmpeg failed"):
+    # Stereo -> mono: średnia kanałów bez +3 dB
+    stereo_dc = tmp_path / "stereo_dc.wav"
+    sf.write(stereo_dc, np.column_stack([np.full(4410, 0.2), np.full(4410, 0.6)]), SR)
+    mono_out = load_audio(stereo_dc, SR, channels=1)
+    assert mono_out.shape == (1, 4410)
+    np.testing.assert_allclose(mono_out, 0.4, atol=1e-4)
+
+    with pytest.raises(RuntimeError, match="ffprobe failed"):
         load_audio(tmp_path / "missing.wav", SR)
 
 
@@ -124,8 +138,64 @@ def test_get_separator_defaults_demucs_progress_false(monkeypatch):
     assert captured["progress"] is True
 
 
+def _launcher_with_child(tmp_path):
+    """Polecenie, które (jak uv) uruchamia osobny proces Pythona i zapisuje jego PID do pliku."""
+    pid_file = tmp_path / "child.pid"
+    launcher = tmp_path / "launcher.py"
+    launcher.write_text(
+        "\n".join(
+            [
+                "import subprocess, sys, time",
+                "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])",
+                f"open({str(pid_file)!r}, 'w').write(str(p.pid))",
+                "time.sleep(30)",
+            ]
+        )
+    )
+    return [sys.executable, str(launcher)], pid_file
+
+
+def _assert_child_exits(pid_file):
+    child_pid = int(pid_file.read_text())
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        try:
+            os.kill(child_pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.02)
+    os.kill(child_pid, 9)
+    pytest.fail(f"Child process {child_pid} was left running")
+
+
+def test_spleeter_ctrl_c_kills_process_group(tmp_path, monkeypatch):
+    from stemsep.separation.spleeter import _run_in_process_group
+
+    cmd, pid_file = _launcher_with_child(tmp_path)
+    real_communicate = subprocess.Popen.communicate
+
+    def interrupted_once(proc, timeout=None):
+        # Ctrl+C przychodzi, gdy dziecko już działa; sprzątanie woła już prawdziwe communicate()
+        monkeypatch.setattr(subprocess.Popen, "communicate", real_communicate)
+        deadline = time.monotonic() + 5.0
+        while not (pid_file.exists() and pid_file.read_text()):
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", interrupted_once)
+    with pytest.raises(KeyboardInterrupt):
+        _run_in_process_group(cmd, env=os.environ.copy(), timeout_s=10)
+    _assert_child_exits(pid_file)
+
+
 def test_spleeter_error_paths_and_output_renaming(tmp_path, monkeypatch):
-    from stemsep.separation.spleeter import SpleeterSeparator, SpleeterSeparatorError
+    import stemsep.separation.spleeter as spleeter_mod
+    from stemsep.separation.spleeter import (
+        SpleeterSeparator,
+        SpleeterSeparatorError,
+        _run_in_process_group,
+    )
 
     sep = SpleeterSeparator("2stems", timeout_s=1.0)
     # _read_output zamienia accompaniment -> other
@@ -137,20 +207,14 @@ def test_spleeter_error_paths_and_output_renaming(tmp_path, monkeypatch):
     res = sep._read_output(tmp_path)
     assert set(res.stems) == {"vocals", "other"}
 
-    # Timeout podprocesu daje SpleeterSeparatorError
-    def raise_timeout(*args, **kwargs):
-        raise subprocess.TimeoutExpired(cmd=args[0], timeout=1.0)
-
-    monkeypatch.setattr(subprocess, "run", raise_timeout)
+    # Prawdziwy timeout zabija całą grupę procesów: nie zostawia osieroconego dziecka
+    cmd, pid_file = _launcher_with_child(tmp_path)
     with pytest.raises(SpleeterSeparatorError, match="timed out"):
-        sep._run_worker(tmp_path / "in.wav", tmp_path)
+        _run_in_process_group(cmd, env=os.environ.copy(), timeout_s=0.4)
+    _assert_child_exits(pid_file)
 
     # Niezerowy kod wyjścia dołącza końcówkę stderr
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda *a, **kw: subprocess.CompletedProcess(a[0], 1, "", "line1\nboom"),
-    )
+    monkeypatch.setattr(spleeter_mod, "_run_in_process_group", lambda *a, **kw: (1, "line1\nboom"))
     with pytest.raises(SpleeterSeparatorError, match="boom"):
         sep._run_worker(tmp_path / "in.wav", tmp_path)
 

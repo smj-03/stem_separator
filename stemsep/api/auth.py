@@ -15,8 +15,6 @@ import base64
 from dataclasses import dataclass
 import json
 import secrets
-import threading
-import time
 import urllib.error
 from urllib.parse import urlencode
 import urllib.request
@@ -30,9 +28,6 @@ REFRESH_COOKIE = "stemsep_refresh"
 STATE_COOKIE = "stemsep_state"
 # Tyle domyślnie żyje refresh token w Cognito; po tym czasie trzeba zalogować się ponownie
 SESSION_MAX_AGE_S = 30 * 24 * 3600
-# Krótki cache odświeżonych tokenów: równoległe żądania po starcie strony współdzielą jeden refresh
-REFRESH_CACHE_TTL_S = 30.0
-REFRESH_CACHE_MAX = 64
 
 
 @dataclass(frozen=True)
@@ -67,10 +62,6 @@ class CognitoAuth:
         self.jwks = jwks_client or jwt.PyJWKClient(f"{self.issuer}/.well-known/jwks.json")
         # Ciasteczka Secure tylko przy HTTPS; przy http://localhost przeglądarka by ich nie odesłała
         self.secure_cookies = self.public_url.startswith("https://")
-        self._refresh_lock = threading.Lock()
-        self._refresh_inflight: dict[str, threading.Event] = {}
-        # refresh_token -> (id_token, opcjonalny nowy refresh_token, czas wygaśnięcia w cache)
-        self._refresh_cache: dict[str, tuple[str, str | None, float]] = {}
 
     def login_url(self, state: str) -> str:
         params = {
@@ -120,52 +111,6 @@ class CognitoAuth:
             raise jwt.InvalidTokenError("Not an ID token")
         return User(id=claims["sub"], email=claims.get("email", ""))
 
-    def _refresh_deduped(self, refresh_token: str) -> tuple[User, str, str | None]:
-        """Odświeża sesję najwyżej raz dla równoległych żądań z tym samym refresh tokenem."""
-        while True:
-            now = time.monotonic()
-            with self._refresh_lock:
-                cached = self._refresh_cache.get(refresh_token)
-                if cached is not None:
-                    id_token, new_refresh, expires_at = cached
-                    if now < expires_at:
-                        return self.verify(id_token), id_token, new_refresh
-                    del self._refresh_cache[refresh_token]
-
-                inflight = self._refresh_inflight.get(refresh_token)
-                if inflight is None:
-                    event = threading.Event()
-                    self._refresh_inflight[refresh_token] = event
-                    break
-            # Inny wątek już odświeża ten sam refresh token: poczekaj i odczytaj wynik z cache
-            inflight.wait()
-
-        try:
-            tokens = self.refresh(refresh_token)
-            id_token = tokens["id_token"]
-            new_refresh = tokens.get("refresh_token")
-            user = self.verify(id_token)
-            with self._refresh_lock:
-                if len(self._refresh_cache) >= REFRESH_CACHE_MAX:
-                    self._prune_refresh_cache(time.monotonic())
-                self._refresh_cache[refresh_token] = (
-                    id_token,
-                    new_refresh,
-                    time.monotonic() + REFRESH_CACHE_TTL_S,
-                )
-            return user, id_token, new_refresh
-        finally:
-            with self._refresh_lock:
-                self._refresh_inflight.pop(refresh_token, None)
-                event.set()
-
-    def _prune_refresh_cache(self, now: float) -> None:
-        expired = [k for k, (_, _, exp) in self._refresh_cache.items() if exp <= now]
-        for key in expired:
-            del self._refresh_cache[key]
-        if len(self._refresh_cache) >= REFRESH_CACHE_MAX:
-            self._refresh_cache.clear()
-
     def user_from_cookies(
         self, cookies: dict[str, str]
     ) -> tuple[User | None, str | None, str | None]:
@@ -182,7 +127,9 @@ class CognitoAuth:
         if not refresh_token:
             return None, None, None
         try:
-            return self._refresh_deduped(refresh_token)
+            tokens = self.refresh(refresh_token)
+            new_id = tokens["id_token"]
+            return self.verify(new_id), new_id, tokens.get("refresh_token")
         except (AuthError, KeyError, jwt.PyJWTError):
             return None, None, None
 
