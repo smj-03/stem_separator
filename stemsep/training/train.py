@@ -138,6 +138,12 @@ def train(
     _seed_everything(config.seed)
     device = training_device(config.device)
     use_amp = config.amp and device == "cuda"
+    amp_dtype = torch.bfloat16 if (use_amp and torch.cuda.is_bf16_supported()) else torch.float16
+    if device == "cuda":
+        # Przyspieszenie konwolucji 2D i TF32 na GPU Ampere/Hopper (L4, A100, H100)
+        torch.backends.cudnn.benchmark = True
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
 
     train_tracks = discover_tracks(config.data_root, subset="train", split="train")
     val_tracks = discover_tracks(config.data_root, subset="train", split="valid")
@@ -200,7 +206,8 @@ def train(
         if "scheduler_state" in ckpt:
             scheduler.load_state_dict(ckpt["scheduler_state"])
 
-    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+    # GradScaler jest potrzebny tylko dla float16; bfloat16 (L4/A100/H100) ma pełny zakres wykładnika
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp and amp_dtype == torch.float16)
     config.out_dir.mkdir(parents=True, exist_ok=True)
     best_path = config.out_dir / "best.pt"
     last_path = config.out_dir / "last.pt"
@@ -217,7 +224,7 @@ def train(
             target = target.to(device, non_blocking=True)
             optimizer.zero_grad(set_to_none=True)
 
-            with torch.amp.autocast("cuda", enabled=use_amp):
+            with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_amp):
                 loss = model.compute_loss(mix, target)
 
             scaler.scale(loss).backward()
