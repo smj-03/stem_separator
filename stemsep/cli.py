@@ -42,8 +42,9 @@ def separate(
         typer.Option(
             help="Demucs model (htdemucs, htdemucs_ft, mdx_extra, ...), "
             "KUIELab MDX-Net (mdx-a, mdx-b), "
-            "Open-Unmix model (umxhq, umx, umxl) "
-            "or Spleeter variant (spleeter-2stems, spleeter-4stems, spleeter-5stems)."
+            "Open-Unmix model (umxhq, umx, umxl), "
+            "Spleeter variant (spleeter-2stems, spleeter-4stems, spleeter-5stems), "
+            "or a custom checkpoint path (.pt)."
         ),
     ] = "htdemucs",
     device: Annotated[
@@ -285,6 +286,74 @@ def _emit_report(report_dir: Path, *, mode: str | None, subset: str | None, char
         typer.echo(f"Saved: {bundle['markdown']}")
         for fig_path in bundle["figures"]:
             typer.echo(f"Saved: {fig_path}")
+
+
+@app.command(help="Train a custom 2-stem (vocals / accompaniment) model on MUSDB18-HQ.")
+def train(
+    data_root: Annotated[
+        Path,
+        typer.Option(exists=True, file_okay=False, help="MUSDB18-HQ root with train/ and test/."),
+    ] = Path("data/external/musdb18hq"),
+    out: Annotated[
+        Path, typer.Option(help="Output directory for checkpoints and history.csv.")
+    ] = Path("checkpoints/vocal_unet"),
+    arch: Annotated[str, typer.Option(help="Model architecture from registry (e.g. unet).")] = (
+        "unet"
+    ),
+    base_channels: Annotated[
+        int, typer.Option(min=8, help="Base conv channels of the U-Net (e.g. 16 or 32).")
+    ] = 32,
+    depth: Annotated[
+        int, typer.Option(min=2, max=6, help="Number of encoder/decoder levels.")
+    ] = 5,
+    chunk_s: Annotated[
+        float, typer.Option(min=0.5, help="Training chunk duration in seconds.")
+    ] = (4.0),
+    batch_size: Annotated[int, typer.Option(min=1, help="Batch size.")] = 8,
+    epochs: Annotated[int, typer.Option(min=1, help="Total training epochs.")] = 50,
+    steps_per_epoch: Annotated[int, typer.Option(min=1, help="Gradient steps per epoch.")] = 200,
+    lr: Annotated[float, typer.Option(help="Initial AdamW learning rate.")] = 1e-3,
+    device: Annotated[
+        str | None, typer.Option(help="cuda, mps or cpu (default: auto cuda -> mps -> cpu).")
+    ] = None,
+    num_workers: Annotated[int, typer.Option(min=0, help="PyTorch DataLoader workers.")] = 2,
+    resume: Annotated[
+        Path | None, typer.Option(exists=True, dir_okay=False, help="Checkpoint .pt to resume.")
+    ] = None,
+) -> None:
+    """Trenuje własny model separacji wokalu na MUSDB18-HQ z zapisem najlepszych wag."""
+    # Import leniwy: PyTorch i musdb są potrzebne dopiero w momencie treningu
+    from stemsep.training import TrainConfig, training_device
+    from stemsep.training import train as run_training
+
+    resolved_device = training_device(device)
+    cfg = TrainConfig(
+        data_root=data_root,
+        out_dir=out,
+        arch=arch,
+        base_channels=base_channels,
+        depth=depth,
+        chunk_s=chunk_s,
+        batch_size=batch_size,
+        epochs=epochs,
+        steps_per_epoch=steps_per_epoch,
+        lr=lr,
+        device=resolved_device,
+        num_workers=num_workers,
+        resume=resume,
+    )
+    typer.echo(f"Training {cfg.arch} on {resolved_device} -> {cfg.out_dir}")
+
+    def on_epoch(row: dict[str, float]) -> None:
+        typer.echo(
+            f"Epoch {int(row['epoch']):03d}/{cfg.epochs:03d} | "
+            f"train {row['train_loss']:.4f} | val {row['val_loss']:.4f} | "
+            f"vocals SI-SDR {row['val_vocals_si_sdr']:.2f} dB | "
+            f"acc SI-SDR {row['val_acc_si_sdr']:.2f} dB ({row['epoch_s']:.1f}s)"
+        )
+
+    _, best_path = run_training(cfg, on_epoch=on_epoch)
+    typer.echo(f"Best checkpoint saved to {best_path}")
 
 
 if __name__ == "__main__":
