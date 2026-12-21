@@ -18,6 +18,7 @@ from stemsep.evaluation import (
     generate_report,
     load_tracks,
     output_csv_path,
+    pending_tracks,
     prepare_estimates,
     realtime_factor,
     resolve_mode,
@@ -223,6 +224,8 @@ def test_evaluate_4stems_resumes_overwrites_and_summarizes(fake_musdb: Path, tmp
     )
 
     # Ponowne wywołanie wznawia i pomija już policzone utwory
+    assert pending_tracks(tracks, out_csv, sep.name, "4stems") == []
+    assert len(pending_tracks(tracks, out_csv, sep.name, "4stems", overwrite=True)) == 2
     df2 = evaluate(sep, tracks, out_csv)
     assert sep.calls == 2
     assert len(df2) == 8
