@@ -7,12 +7,14 @@ wiadomości, separuje i odsyła stemy do S3.
 Tabela DynamoDB ma klucz (user_id, job_id), więc użytkownik może odczytać tylko własne
 zadania: cudze zadanie wygląda tak samo jak nieistniejące. Pliki leżą w S3 pod:
 
-    users/<user_id>/jobs/<job_id>/input.<ext>, .../stems/<stem>.wav, .../stems.zip
+    users/<user_id>/jobs/<job_id>/input.<ext>, .../stems/<stem>.wav
 
 Bucket jest prywatny; stemy pobiera się przez podpisane (tymczasowe) adresy URL, które API
-wydaje tylko właścicielowi zadania.
+wydaje tylko właścicielowi zadania, a archiwum ZIP jest składane strumieniowo z tych plików.
 """
 
+from collections.abc import Iterator
+from contextlib import closing
 import json
 import logging
 import os
@@ -32,6 +34,7 @@ from stemsep.api.jobs import (
     JobNotFound,
     JobStatus,
     UploadTooLarge,
+    iter_stems_zip,
     new_job,
     renamed_filename,
 )
@@ -39,6 +42,8 @@ from stemsep.api.jobs import (
 log = logging.getLogger(__name__)
 
 PRESIGNED_URL_TTL_S = 3600
+# Domyślne 1 KiB w botocore StreamingBody.iter_chunks generuje setki tysięcy małych iteracji
+ZIP_STREAM_CHUNK_BYTES = 256 * 1024
 # Id z adresu URL trafia do klucza S3, więc dopuszczamy tylko format z uuid4().hex
 JOB_ID_RE = re.compile(r"[0-9a-f]{32}")
 
@@ -83,9 +88,6 @@ class JobStore:
 
     def stem_key(self, job: Job, stem: str) -> str:
         return self.prefix(job.user_id, job.id) + f"stems/{stem}.wav"
-
-    def zip_key(self, job: Job) -> str:
-        return self.prefix(job.user_id, job.id) + "stems.zip"
 
     # --- DynamoDB ---
 
@@ -236,26 +238,31 @@ class CloudJobManager:
     def stem_download_url(self, job: Job, stem: str, attachment: bool = False) -> str:
         """Podpisany adres URL do pojedynczego stemu w S3."""
         filename = f"{Path(job.filename).stem} - {stem}.wav"
-        return self._download_url(self.store.stem_key(job, stem), filename, attachment)
-
-    def zip_download_url(self, job: Job) -> str:
-        """Podpisany adres URL do archiwum ZIP ze wszystkimi stemami."""
-        filename = f"{Path(job.filename).stem} - stems ({job.model}).zip"
-        return self._download_url(self.store.zip_key(job), filename, attachment=True)
-
-    def _download_url(self, key: str, filename: str, attachment: bool) -> str:
-        """Podpisany adres URL do pliku w S3, z nazwą pliku dla przeglądarki."""
         disposition = "attachment" if attachment else "inline"
         return self.store.s3.generate_presigned_url(
             "get_object",
             Params={
                 "Bucket": self.store.bucket,
-                "Key": key,
+                "Key": self.store.stem_key(job, stem),
                 # RFC 5987: nazwy utworów często mają znaki spoza ASCII
                 "ResponseContentDisposition": f"{disposition}; filename*=UTF-8''{quote(filename)}",
             },
             ExpiresIn=PRESIGNED_URL_TTL_S,
         )
+
+    def iter_stems_zip(self, job: Job) -> Iterator[bytes]:
+        """Strumieniuje archiwum ZIP ze stemami pobieranymi na bieżąco z S3."""
+
+        def stem_streams() -> Iterator[tuple[str, Iterator[bytes]]]:
+            for stem in job.stems:
+                body = self.store.s3.get_object(
+                    Bucket=self.store.bucket, Key=self.store.stem_key(job, stem)
+                )["Body"]
+                with closing(body):
+                    yield stem, body.iter_chunks(chunk_size=ZIP_STREAM_CHUNK_BYTES)
+
+        with closing(stem_streams()) as streams:
+            yield from iter_stems_zip(job, streams)
 
     def _delete_s3_object_quietly(self, key: str) -> None:
         try:

@@ -195,18 +195,31 @@ def test_job_goes_through_queue_dynamodb_and_s3(queue_url, caplog):
     assert started == f"Job {job['id']} started: 'My Song.wav' with htdemucs"
     assert finished.startswith(f"Job {job['id']} done: separated on cpu in ")
 
-    # Pliki leżą w katalogu właściciela
-    assert all(key.startswith(f"users/alice/jobs/{job['id']}/") for key in s3_keys())
+    # Pliki leżą w katalogu właściciela, a worker nie wysyła już osobnego stems.zip
+    prefix = f"users/alice/jobs/{job['id']}/"
+    assert sorted(s3_keys()) == sorted(
+        [prefix + "input.wav", *(f"{prefix}stems/{s}.wav" for s in STEMS)]
+    )
     stem = client.get(f"/api/jobs/{job['id']}/stems/vocals", follow_redirects=False)
     assert stem.status_code == 307
     assert "X-Amz-Signature" in stem.headers["location"]
-    archive = client.get(f"/api/jobs/{job['id']}/stems.zip", follow_redirects=False)
-    assert "stems.zip" in archive.headers["location"]
-    body = boto3.client("s3").get_object(
-        Bucket=BUCKET, Key=f"users/alice/jobs/{job['id']}/stems.zip"
-    )["Body"]
-    with zipfile.ZipFile(io.BytesIO(body.read())) as zf:
+    archive = client.get(f"/api/jobs/{job['id']}/stems.zip")
+    assert archive.status_code == 200
+    assert archive.headers["content-type"] == "application/zip"
+    assert (
+        archive.headers["content-disposition"]
+        == "attachment; filename*=UTF-8''My%20Song%20-%20stems%20%28htdemucs%29.zip"
+    )
+    vocals_bytes = (
+        boto3.client("s3")
+        .get_object(Bucket=BUCKET, Key=f"{prefix}stems/vocals.wav")["Body"]
+        .read()
+    )
+    with zipfile.ZipFile(io.BytesIO(archive.content)) as zf:
+        assert zf.testzip() is None
         assert sorted(zf.namelist()) == sorted(f"My Song/{s}.wav" for s in STEMS)
+        assert zf.read("My Song/vocals.wav") == vocals_bytes
+    assert not any(key.endswith("/stems.zip") for key in s3_keys())
 
     assert client.delete(f"/api/jobs/{job['id']}").status_code == 204
     assert client.get("/api/jobs").json() == []
@@ -321,6 +334,13 @@ def test_finished_job_can_be_renamed(queue_url):
     assert query["response-content-disposition"] == [
         "attachment; filename*=UTF-8''Better%20Name%20-%20vocals.wav"
     ]
+    archive = client.get(f"/api/jobs/{job_id}/stems.zip")
+    assert (
+        archive.headers["content-disposition"]
+        == "attachment; filename*=UTF-8''Better%20Name%20-%20stems%20%28htdemucs%29.zip"
+    )
+    with zipfile.ZipFile(io.BytesIO(archive.content)) as zf:
+        assert sorted(zf.namelist()) == sorted(f"Better Name/{s}.wav" for s in STEMS)
 
     for bad in ["", "   ", ".", "..", "...", "a/b", "a\\b", "tab\there", "x" * 201]:
         assert client.patch(f"/api/jobs/{job_id}", json={"name": bad}).status_code == 422
@@ -340,6 +360,7 @@ def test_failed_separation_reports_error(queue_url):
     assert job["status"] == "failed"
     assert job["error"] == "model exploded"
     assert client.get(f"/api/jobs/{job_id}/stems/vocals").status_code == 409
+    assert client.get(f"/api/jobs/{job_id}/stems.zip").status_code == 409
 
 
 def test_running_job_cannot_be_deleted_but_queued_can(queue_url):
@@ -522,10 +543,9 @@ def test_sanitizes_tricky_filenames_and_prevents_zip_slip(queue_url):
         job = upload(client, name=raw_name).json()
         assert job["filename"] == expected_filename
         assert worker.poll(wait_s=0)
-        body = boto3.client("s3").get_object(
-            Bucket=BUCKET, Key=f"users/alice/jobs/{job['id']}/stems.zip"
-        )["Body"]
-        with zipfile.ZipFile(io.BytesIO(body.read())) as zf:
+        archive = client.get(f"/api/jobs/{job['id']}/stems.zip")
+        assert archive.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(archive.content)) as zf:
             names = zf.namelist()
             assert all(not n.startswith(("..", "/", "\\")) for n in names)
             assert sorted(names) == sorted(f"{expected_dir}/{s}.wav" for s in STEMS)
@@ -614,3 +634,34 @@ def test_worker_run_retries_after_poll_error(queue_url, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         worker.run(backoff_s=0.0)
     assert attempts == 2
+
+
+def test_iter_stems_zip_closes_s3_body_on_early_abort(queue_url, monkeypatch):
+    client = make_client(queue_url)
+    job_id = upload(client).json()["id"]
+    make_worker(queue_url).poll(wait_s=0)
+
+    store = JobStore(TABLE, BUCKET)
+    manager = CloudJobManager(store, queue_url)
+    job = store.get("alice", job_id)
+
+    closed: list[bool] = []
+    real_get = store.s3.get_object
+
+    def tracked_get(**kwargs):
+        resp = real_get(**kwargs)
+        body = resp["Body"]
+        orig_close = body.close
+
+        def close():
+            closed.append(True)
+            return orig_close()
+
+        body.close = close
+        return resp
+
+    monkeypatch.setattr(store.s3, "get_object", tracked_get)
+    stream = manager.iter_stems_zip(job)
+    assert next(stream)
+    stream.close()
+    assert closed == [True]

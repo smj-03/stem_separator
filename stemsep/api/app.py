@@ -8,10 +8,11 @@ przekierowuje /api tutaj.
 
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -25,7 +26,15 @@ from stemsep.api.auth import (
 )
 from stemsep.api.catalog import DEFAULT_MODEL, MODEL_IDS, MODELS, ModelInfo
 from stemsep.api.cloud import CloudJobManager
-from stemsep.api.jobs import Job, JobBase, JobBusy, JobNotFound, JobStatus, UploadTooLarge
+from stemsep.api.jobs import (
+    Job,
+    JobBase,
+    JobBusy,
+    JobNotFound,
+    JobStatus,
+    UploadTooLarge,
+    zip_filename,
+)
 
 # Katalog frontend/dist w repozytorium (pakiet jest instalowany w trybie edytowalnym)
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -209,7 +218,15 @@ def create_app(
     @api.get("/jobs/{job_id}/stems.zip")
     def download_zip(request: Request, job_id: str) -> Response:
         job = get_done_job(request, job_id)
-        return RedirectResponse(jobs.zip_download_url(job))
+        # RFC 5987: nazwy utworów często mają znaki spoza ASCII
+        headers = {
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(zip_filename(job))}"
+        }
+        return StreamingResponse(
+            jobs.iter_stems_zip(job),
+            media_type="application/zip",
+            headers=headers,
+        )
 
     app.include_router(auth_router(auth))
     app.include_router(api)

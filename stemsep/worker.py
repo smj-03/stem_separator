@@ -25,7 +25,6 @@ from stemsep.api.jobs import (
     JobNotFound,
     JobStatus,
     utc_now,
-    write_stems_zip,
 )
 from stemsep.separation import BaseSeparator
 
@@ -225,12 +224,8 @@ class Worker:
 
         job = self._put(job, stage="Saving stems")
         paths = result.save(tmp / "stems")
-        write_stems_zip(tmp / "stems.zip", job, paths)
         for stem, path in paths.items():
             self.store.s3.upload_file(str(path), self.store.bucket, self.store.stem_key(job, stem))
-        self.store.s3.upload_file(
-            str(tmp / "stems.zip"), self.store.bucket, self.store.zip_key(job)
-        )
 
         samples = next(iter(result.stems.values())).shape[-1]
         self._put(

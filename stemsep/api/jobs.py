@@ -3,8 +3,10 @@
 Stan zadań jest w DynamoDB, a pliki w S3 (zob. stemsep.api.cloud).
 """
 
+from collections.abc import Iterable, Iterator
 from datetime import datetime, timezone
 from enum import Enum
+import io
 from pathlib import Path
 import uuid
 import zipfile
@@ -110,12 +112,51 @@ def renamed_filename(filename: str, name: str) -> str:
     return name + Path(filename).suffix
 
 
-def write_stems_zip(dst: Path, job: Job, stems: dict[str, Path]) -> None:
-    """Pakuje stemy do archiwum ZIP z katalogiem nazwanym jak utwór."""
+class _ZipStreamBuffer(io.RawIOBase):
+    """Nieszukowalny bufor dla ZipFile; wymusza nagłówki strumieniowe (data descriptor)."""
+
+    def __init__(self) -> None:
+        self._buf = bytearray()
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, b) -> int:
+        self._buf.extend(b)
+        return len(b)
+
+    def drain(self) -> bytes:
+        data = bytes(self._buf)
+        self._buf.clear()
+        return data
+
+
+def zip_filename(job: Job) -> str:
+    """Nazwa pobieranego archiwum ZIP ze wszystkimi stemami."""
+    return f"{Path(job.filename).stem} - stems ({job.model}).zip"
+
+
+def iter_stems_zip(job: Job, stems: Iterable[tuple[str, Iterable[bytes]]]) -> Iterator[bytes]:
+    """Strumieniowo buduje archiwum ZIP ze stemami (bez kompresji i bez pliku tymczasowego)."""
     song = Path(job.filename).stem
     if not song.strip(".") or "/" in song or "\\" in song:
         song = "stems"
+    stamp = (job.finished_at or job.created_at).timetuple()[:6]
+    # Format ZIP nie obsługuje dat sprzed 1980 roku
+    date_time = stamp if stamp[0] >= 1980 else (1980, 1, 1, 0, 0, 0)
+
+    buf = _ZipStreamBuffer()
     # ZIP_STORED: WAV-y float praktycznie się nie kompresują, a tak jest dużo szybciej
-    with zipfile.ZipFile(dst, "w", compression=zipfile.ZIP_STORED) as zf:
-        for stem, path in stems.items():
-            zf.write(path, arcname=f"{song}/{stem}.wav")
+    # shortcut: data descriptor bez ZIP64 zakłada pojedynczy stem < 4 GiB (~3,3 h stereo 44,1 kHz)
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+        for stem, chunks in stems:
+            info = zipfile.ZipInfo(f"{song}/{stem}.wav", date_time=date_time)
+            with zf.open(info, "w") as dst:
+                for chunk in chunks:
+                    dst.write(chunk)
+                    if data := buf.drain():
+                        yield data
+            if data := buf.drain():
+                yield data
+    if data := buf.drain():
+        yield data
