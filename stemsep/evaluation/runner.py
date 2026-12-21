@@ -42,6 +42,7 @@ COLUMNS = [
 ]
 
 TrackCallback = Callable[[int, int, str, list[dict]], None]
+TrackStartCallback = Callable[[int, int, str], None]
 
 
 def load_tracks(root: Path, subset: str = "test", limit: int | None = None) -> list:
@@ -107,6 +108,27 @@ def evaluate_track(separator: BaseSeparator, track, mode: EvalMode) -> list[dict
     return rows
 
 
+def pending_tracks(
+    tracks: list,
+    out_csv: Path,
+    model_name: str,
+    mode: EvalMode,
+    *,
+    overwrite: bool = False,
+) -> list:
+    """Zwraca utwory, których wyniki (dla danego modelu i trybu) nie ma jeszcze w pliku CSV."""
+    if overwrite or not out_csv.exists():
+        return list(tracks)
+
+    existing = pd.read_csv(out_csv)
+    if "mode" in existing.columns and "model" in existing.columns:
+        mask = (existing["model"] == model_name) & (existing["mode"] == mode)
+        done = set(existing.loc[mask, "track"])
+    else:
+        done = set(existing["track"])
+    return [track for track in tracks if track.name not in done]
+
+
 def evaluate(
     separator: BaseSeparator,
     tracks: list,
@@ -115,29 +137,24 @@ def evaluate(
     mode: ModeOption = "auto",
     overwrite: bool = False,
     on_track: TrackCallback | None = None,
+    on_track_start: TrackStartCallback | None = None,
 ) -> pd.DataFrame:
     """Ocenia model na podanych utworach i dopisuje wyniki do pliku CSV.
 
     Utwory już obecne w pliku CSV (dla tego samego modelu i trybu) są pomijane,
-    chyba że podano overwrite=True.
+    chyba że podano overwrite=True. on_track_start jest wołane przed separacją utworu,
+    a on_track po zapisaniu jego wyników.
     """
     resolved_mode = resolve_mode(separator.stem_names, mode)
     if overwrite and out_csv.exists():
         out_csv.unlink()
 
-    done: set[str] = set()
-    if out_csv.exists():
-        existing = pd.read_csv(out_csv)
-        if "mode" in existing.columns and "model" in existing.columns:
-            mask = (existing["model"] == separator.name) & (existing["mode"] == resolved_mode)
-            done = set(existing.loc[mask, "track"])
-        else:
-            done = set(existing["track"])
-
-    pending = [track for track in tracks if track.name not in done]
+    pending = pending_tracks(tracks, out_csv, separator.name, resolved_mode)
     out_csv.parent.mkdir(parents=True, exist_ok=True)
 
     for idx, track in enumerate(pending, start=1):
+        if on_track_start is not None:
+            on_track_start(idx, len(pending), track.name)
         rows = evaluate_track(separator, track, resolved_mode)
         pd.DataFrame(rows, columns=COLUMNS).to_csv(
             out_csv, mode="a", header=not out_csv.exists(), index=False

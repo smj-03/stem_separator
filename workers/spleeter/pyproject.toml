@@ -28,3 +28,36 @@ environments = [
     "sys_platform == 'darwin' and platform_machine == 'arm64'",
     "sys_platform == 'linux'",
 ]
+
+# Wheele tensorflow 2.13.1 mają różne metadane: na macOS to pusta nakładka (zależy tylko od
+# tensorflow-macos), a na Linuksie x86_64 pełna paczka z własnymi zależnościami. uv czyta
+# metadane z jednego wheela, przez co na Linuksie x86_64 instalował TF bez absl-py, keras itd.
+# Podajemy więc pełną listę zależności (skopiowaną z METADATA wheela manylinux x86_64).
+[[tool.uv.dependency-metadata]]
+name = "tensorflow"
+version = "2.13.1"
+requires-dist = [
+    "absl-py>=1.0.0",
+    "astunparse>=1.6.0",
+    "flatbuffers>=23.1.21",
+    "gast>=0.2.1,<=0.4.0",
+    "google-pasta>=0.1.1",
+    "grpcio>=1.24.3,<2.0",
+    "h5py>=2.9.0",
+    "keras>=2.13.1,<2.14",
+    "libclang>=13.0.0",
+    "numpy>=1.22,<=1.24.3",
+    "opt-einsum>=2.3.2",
+    "packaging",
+    "protobuf>=3.20.3,<5.0.0dev,!=4.21.0,!=4.21.1,!=4.21.2,!=4.21.3,!=4.21.4,!=4.21.5",
+    "setuptools",
+    "six>=1.12.0",
+    "tensorboard>=2.13,<2.14",
+    "tensorflow-estimator>=2.13.0,<2.14",
+    "termcolor>=1.1.0",
+    "typing-extensions>=3.6.6,<4.6.0",
+    "wrapt>=1.11.0",
+    "tensorflow-io-gcs-filesystem>=0.23.1; platform_machine != 'arm64' or platform_system != 'Darwin'",
+    "tensorflow-cpu-aws==2.13.1; platform_system == 'Linux' and (platform_machine == 'arm64' or platform_machine == 'aarch64')",
+    "tensorflow-macos==2.13.1; platform_system == 'Darwin' and platform_machine == 'arm64'",
+]

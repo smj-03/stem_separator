@@ -186,6 +186,17 @@ def evaluate(
 ) -> None:
     """Ocenia jeden lub więcej modeli na MUSDB18-HQ; przerwany przebieg można wznowić."""
     # Import leniwy: musdb, museval, pandas i psutil są potrzebne tylko ewaluacji
+    from rich.markup import escape
+    from rich.progress import (
+        BarColumn,
+        MofNCompleteColumn,
+        Progress,
+        SpinnerColumn,
+        TextColumn,
+        TimeElapsedColumn,
+        TimeRemainingColumn,
+    )
+
     from stemsep import evaluation
 
     if mode not in ("auto", "4stems", "2stems"):
@@ -203,46 +214,101 @@ def evaluate(
     # Najpierw wczytujemy listę utworów, żeby błąd ścieżki pojawił się przed ładowaniem wag
     tracks = evaluation.load_tracks(root, subset=subset, limit=limit)
 
-    for idx, model_name in enumerate(models):
-        if idx > 0:
-            typer.echo("")
-        separator = get_separator(model_name, device=device)
-        try:
-            resolved_mode = evaluation.resolve_mode(separator.stem_names, mode)
-            out_csv = evaluation.output_csv_path(out, separator.name, subset, resolved_mode)
+    total_runs = len(models) * len(tracks)
+    typer.echo(
+        f"Plan: {len(models)} model(s) x {len(tracks)} {subset} track(s) = {total_runs} run(s)"
+    )
+    typer.echo(f"Models: {', '.join(models)}")
 
-            def on_track(i: int, total: int, name: str, rows: list[dict]) -> None:
-                scores = ", ".join(f"{r['target']} {r['SDR']:.2f}" for r in rows)
-                sep_s = rows[0]["separation_s"]
-                ram_mb = rows[0]["peak_ram_mb"]
-                typer.echo(
-                    f"[{i}/{total}] {name}: SDR {scores} ({sep_s:.1f}s, RAM {ram_mb:.0f} MB)"
+    progress = Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        MofNCompleteColumn(),
+        TimeElapsedColumn(),
+        TextColumn("ETA"),
+        TimeRemainingColumn(),
+    )
+    # progress.console.print wypisuje linie nad paskami, nie rozbijając ich
+    echo = progress.console.print
+
+    with progress:
+        # Pasek ogólny liczy separacje do wykonania; utwory wznowione z CSV odejmujemy od sumy
+        overall = progress.add_task("All models", total=total_runs)
+        for idx, model_name in enumerate(models, start=1):
+            if idx > 1:
+                echo("")
+            model_task = progress.add_task(
+                f"[{idx}/{len(models)}] loading {escape(model_name)}", total=None
+            )
+            separator = get_separator(model_name, device=device)
+            try:
+                resolved_mode = evaluation.resolve_mode(separator.stem_names, mode)
+                out_csv = evaluation.output_csv_path(out, separator.name, subset, resolved_mode)
+                pending = evaluation.pending_tracks(
+                    tracks, out_csv, separator.name, resolved_mode, overwrite=overwrite
                 )
+                skipped = len(tracks) - len(pending)
+                if skipped:
+                    progress.update(overall, total=progress.tasks[overall].total - skipped)
 
-            typer.echo(
-                f"Evaluating {separator.name} ({resolved_mode}) on {len(tracks)} {subset} "
-                f"tracks -> {out_csv}"
-            )
-            df = evaluation.evaluate(
-                separator,
-                tracks,
-                out_csv,
-                mode=resolved_mode,
-                overwrite=overwrite,
-                on_track=on_track,
-            )
+                label = f"[{idx}/{len(models)}] {escape(separator.name)}"
+                progress.update(model_task, description=label, total=len(pending), completed=0)
+                echo(
+                    f"Evaluating {separator.name} ({resolved_mode}) on {len(tracks)} {subset} "
+                    f"tracks -> {out_csv}",
+                    markup=False,
+                    highlight=False,
+                )
+                if skipped:
+                    echo(
+                        f"Resuming: {skipped} track(s) already evaluated, {len(pending)} left",
+                        markup=False,
+                        highlight=False,
+                    )
 
-            typer.echo(f"\nMedian over {df['track'].nunique()} tracks (dB):")
-            typer.echo(evaluation.summarize_model(df).to_string(float_format="%.2f"))
-            rtf = evaluation.realtime_factor(df)
-            peak_ram = df["peak_ram_mb"].max()
-            perf = f"RTF on {separator.device}: {rtf:.3f} | Peak RAM: {peak_ram:.0f} MB"
-            if df["peak_vram_mb"].notna().any():
-                perf += f" | Peak VRAM: {df['peak_vram_mb'].max():.0f} MB"
-            typer.echo(perf)
-        finally:
-            del separator
-            evaluation.release_memory()
+                def on_track_start(
+                    i: int, total: int, name: str, task=model_task, label=label
+                ) -> None:
+                    progress.update(task, description=f"{label}: {escape(name)}")
+
+                def on_track(
+                    i: int, total: int, name: str, rows: list[dict], task=model_task
+                ) -> None:
+                    scores = ", ".join(f"{r['target']} {r['SDR']:.2f}" for r in rows)
+                    sep_s = rows[0]["separation_s"]
+                    ram_mb = rows[0]["peak_ram_mb"]
+                    echo(
+                        f"[{i}/{total}] {name}: SDR {scores} ({sep_s:.1f}s, RAM {ram_mb:.0f} MB)",
+                        markup=False,
+                        highlight=False,
+                    )
+                    progress.advance(task)
+                    progress.advance(overall)
+
+                df = evaluation.evaluate(
+                    separator,
+                    tracks,
+                    out_csv,
+                    mode=resolved_mode,
+                    overwrite=overwrite,
+                    on_track=on_track,
+                    on_track_start=on_track_start,
+                )
+                progress.update(model_task, description=label)
+
+                summary = evaluation.summarize_model(df).to_string(float_format="%.2f")
+                echo(f"\nMedian over {df['track'].nunique()} tracks (dB):", highlight=False)
+                echo(summary, markup=False, highlight=False)
+                rtf = evaluation.realtime_factor(df)
+                peak_ram = df["peak_ram_mb"].max()
+                perf = f"RTF on {separator.device}: {rtf:.3f} | Peak RAM: {peak_ram:.0f} MB"
+                if df["peak_vram_mb"].notna().any():
+                    perf += f" | Peak VRAM: {df['peak_vram_mb'].max():.0f} MB"
+                echo(perf, markup=False, highlight=False)
+            finally:
+                del separator
+                evaluation.release_memory()
 
     if report:
         typer.echo("")
